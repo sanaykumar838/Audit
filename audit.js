@@ -8,7 +8,7 @@
     try { window.KN.destroy(); } catch (e) {}
   }
 
-  const BASE = (window.__KN_V2_BASE__ || 'https://raw.githubusercontent.com/sanaykumar838/Audit1/main/v2/').replace(/\/?$/, '/');
+  const BASE = (window.__KN_V2_BASE__ || 'https://raw.githubusercontent.com/sanaykumar838/Audit/main/').replace(/\/?$/, '/');
   const FILES = ['src/utils.js', 'src/data.js', 'src/rules.js', 'src/ui.js'];
 
   window.KN = { version: '2.0.0', base: BASE };
