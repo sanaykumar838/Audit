@@ -2,7 +2,6 @@
   const KN = window.KN;
   const U = KN.utils;
   const D = {};
-  const API_ORIGIN = 'https://familycard-api.bhata.gov.bd/api/v1';
 
   // ---- Option maps (exact port of normalize.pyc) ----
   D.GENDER = {
@@ -171,8 +170,8 @@
   D.FLOOR_BN = { mud: 'মাটি', bamboo: 'বাঁশ/চাটাই', wood: 'কাঠ', cement: 'ঢালাই', tiles: 'টাইলস/মোজাইক' };
   D.ROOF_BN = { straw: 'খড়/বাঁশ/পলিথিন', tin: 'টিন', tile: 'টালি', brick: 'ইট/সিমেন্ট' };
 
-  // Built-in fallback lookup map (from live fc.bhata.gov.bd lookups)
-  const FALLBACK_LOOKUPS = {
+  // Built-in lookup map (captured from live fc.bhata.gov.bd lookups — zero extra API calls)
+  const LOOKUPS = {
     // Gender (2)
     23: 'পুরুষ', 24: 'নারী', 95: 'হিজড়া',
     // Education (8)
@@ -214,9 +213,6 @@
     241: 'পড়তে ও লিখতে পারেন', 242: 'শুধু পড়তে পারেন', 243: 'কোনোটিই পারেন না'
   };
 
-  let lookupCache = { ...FALLBACK_LOOKUPS };
-  let lookupsLoaded = false;
-
   D.getVueRoot = () => {
     const app = document.querySelector('#app');
     if (app && app.__vue__) return app.__vue__.$root || app.__vue__;
@@ -224,40 +220,32 @@
     return el ? (el.__vue__.$root || el.__vue__) : null;
   };
 
-  D.getToken = () => {
-    const r = D.getVueRoot();
-    return (
-      r?.$store?.state?.familyCardToken ||
-      r?.$store?.state?.token ||
-      localStorage.getItem('familyCardToken') ||
-      localStorage.getItem('token') ||
-      ''
-    );
-  };
+  function findPreviewVm(vm, d = 0) {
+    if (!vm || d > 12) return null;
+    if (vm.$options?.name === 'FamilyCardApplicationPreviewContent') return vm;
+    for (const c of vm.$children || []) {
+      const hit = findPreviewVm(c, d + 1);
+      if (hit) return hit;
+    }
+    return null;
+  }
 
-  D.ensureLookups = async (tok) => {
-    if (lookupsLoaded || !tok) return lookupCache;
-    lookupsLoaded = true;
-    const types = [2, 8, 11, 32, 34, 38, 41, 43, 44, 45];
-    const headers = { Authorization: 'Bearer ' + tok, Accept: 'application/json' };
-    await Promise.all(types.map(async (t) => {
-      try {
-        const res = await fetch(`${API_ORIGIN}/global/lookup/get/${t}?lang=bn`, { headers });
-        if (!res.ok) return;
-        const j = await res.json();
-        const arr = Array.isArray(j)
-          ? j
-          : (Array.isArray(j?.data) ? j.data : Object.values(j || {}).find(Array.isArray) || []);
-        for (const item of arr) {
-          if (item && item.id != null) {
-            const label = String(item.value_bn || item.name_bn || item.value_en || item.name_en || '').trim();
-            if (label) lookupCache[+item.id] = label;
-          }
-        }
-      } catch (e) {}
-    }));
-    return lookupCache;
-  };
+  function findPreviewVmFallback(vm, d = 0) {
+    if (!vm || d > 12) return null;
+    const dt = vm.$data;
+    if (
+      dt && dt.data && typeof dt.data === 'object' &&
+      ('subvariable' in dt.data || 'family_members' in dt.data) &&
+      'cash_usages' in dt
+    ) {
+      return vm;
+    }
+    for (const c of vm.$children || []) {
+      const hit = findPreviewVmFallback(c, d + 1);
+      if (hit) return hit;
+    }
+    return null;
+  }
 
   // ---- Normalizer helpers (exact port of normalize.pyc) ----
   const codeOf = (raw, opts, cutoff = 0.6) => {
@@ -334,13 +322,15 @@
 
   D.normalizeApiResponse = (json) => {
     const a = json.application || json || {};
-    const lk = (id) => (id !== null && id !== undefined && lookupCache[+id]) ? lookupCache[+id] : '';
+    const lk = (id) => (id !== null && id !== undefined && LOOKUPS[+id]) ? LOOKUPS[+id] : '';
 
     const bdt = U.parseIsoToBdt(a.created_at || a.updated_at);
     const refDate = bdt ? bdt.refDate : null;
 
     // 1. Subvariables (PMT)
-    const subs = a.subvariable || [];
+    const subs = (Array.isArray(a.subvariable) && a.subvariable.length)
+      ? a.subvariable
+      : (Array.isArray(json.variable) ? json.variable : []);
     const subByPid = {};
     const assetRawList = [];
     for (const x of subs) {
@@ -361,7 +351,9 @@
     };
 
     // 2. Additional fields
-    const addis = a.allow_addi_field_value || [];
+    const addis = (Array.isArray(a.allow_addi_field_value) && a.allow_addi_field_value.length)
+      ? a.allow_addi_field_value
+      : (Array.isArray(json.allowance_values) ? json.allowance_values : []);
     const addiByFid = {};
     for (const x of addis) {
       const fid = +x.additional_field_id;
@@ -383,8 +375,8 @@
     }
 
     // 4. Addresses
-    const cur = extractLocation(a.current_location, a.current_address, a.current_post_code);
-    const perm = extractLocation(a.permanent_location, a.permanent_address, a.permanent_post_code);
+    const cur = extractLocation(a.current_location || json.current_location, a.current_address, a.current_post_code);
+    const perm = extractLocation(a.permanent_location || json.permanent_location, a.permanent_address, a.permanent_post_code);
 
     // 5. Account & Nominee
     const isMfs = (+a.account_type === 2) || (!!a.mfs && !a.bank);
@@ -557,17 +549,52 @@
     };
   };
 
+  // Reads directly from the preview page's loaded Vue component (ZERO extra API calls)
   D.fetchApplication = async (id) => {
-    const tok = D.getToken();
-    if (!tok) throw new Error('লগইন টোকেন পাওয়া যায়নি — পোর্টালে লগইন করা আছে কি না দেখুন।');
-    await D.ensureLookups(tok);
-    const res = await fetch(`${API_ORIGIN}/family-card/applications/applied/${id}?lang=bn`, {
-      headers: { Authorization: 'Bearer ' + tok, Accept: 'application/json' },
-      cache: 'no-store'
-    });
-    if (!res.ok) throw new Error(`API ত্রুটি (${res.status})`);
-    const json = await res.json();
-    return D.normalizeApiResponse(json);
+    const targetId = String(id || '');
+    const deadline = Date.now() + 12000;
+
+    while (Date.now() < deadline) {
+      const m = location.pathname.match(/\/online-application-family-card\/preview\/(\d+)/);
+      if (!m || m[1] !== targetId) {
+        throw new Error('পেইজ পরিবর্তন হয়েছে।');
+      }
+
+      const root = D.getVueRoot();
+      const vm = findPreviewVm(root) || findPreviewVmFallback(root);
+      if (vm) {
+        if (vm.loadError) {
+          throw new Error('পোর্টাল থেকে তথ্য লোড হতে ব্যর্থ হয়েছে।');
+        }
+        const d = vm.data;
+        if (!vm.loading && d && String(d.id) === targetId) {
+          if (Array.isArray(vm.genders)) {
+            for (const g of vm.genders) {
+              if (g && g.id != null && (g.value_bn || g.name_bn)) {
+                LOOKUPS[+g.id] = String(g.value_bn || g.name_bn).trim();
+              }
+            }
+          }
+          return D.normalizeApiResponse({
+            application: d,
+            variable: vm.variable,
+            allowance_values: vm.allowance_values,
+            current_location: vm.current_location,
+            permanent_location: vm.permanent_location,
+            family_members: vm.family_members,
+            cash_usages: vm.cash_usages,
+            cash_usage_cap: vm.cash_usage_cap,
+            image: vm.image,
+            signature: vm.signature,
+            house_image: vm.houseImage || vm.house_image
+          });
+        }
+      }
+
+      await new Promise((resolve) => setTimeout(resolve, 150));
+    }
+
+    throw new Error('প্রিভিউ ডেটা লোড হতে সময় বেশি লাগছে — পেইজ লোড শেষ হলে ↻ চাপুন।');
   };
 
   KN.data = D;
