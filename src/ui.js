@@ -13,6 +13,7 @@
   let lastPreviewId = null;
   let minimized = false;
   let running = false;
+  let returning = false;
   let lastResult = null;
   let dragState = null;
 
@@ -99,6 +100,7 @@
   }
 
   function saveListContext() {
+    if (returning) return;
     if (!location.pathname.includes('/online-application-family-card/applied')) return;
     const root = D.getVueRoot();
     const listVm = findListComponent(root);
@@ -114,27 +116,36 @@
     try { return JSON.parse(sessionStorage.getItem(LIST_KEY) || 'null'); } catch (e) { return null; }
   }
 
+  function clearSavedList() {
+    try { sessionStorage.removeItem(LIST_KEY); } catch (e) {}
+  }
+
   function returnToList() {
+    if (returning) return;
+    returning = true;
     const saved = getSavedList();
     const root = D.getVueRoot();
-    if (saved && saved.fullPath && root?.$router) {
-      root.$router.push(saved.fullPath).catch(() => history.back());
-      if (saved.page > 1) {
-        let tries = 0;
-        const iv = setInterval(() => {
-          tries++;
-          const lvm = findListComponent(D.getVueRoot());
-          if (lvm && lvm.options && lvm.optionsReady) {
-            if (lvm.options.page !== saved.page) {
-              lvm.options = { ...lvm.options, page: saved.page };
-            }
-            clearInterval(iv);
-          } else if (tries > 25) clearInterval(iv);
-        }, 200);
-      }
+    const targetPath = saved?.fullPath || '';
+    const currentPath = root?.$route?.fullPath || (location.pathname + location.search);
+
+    const finish = () => {
+      setTimeout(() => { returning = false; }, 1200);
+    };
+
+    if (targetPath && targetPath !== currentPath && root?.$router && typeof root.$router.push === 'function') {
+      Promise.resolve(root.$router.push(targetPath)).catch(() => history.back()).finally(finish);
       return;
     }
-    history.back();
+    if (window.history.length > 1) {
+      history.back();
+      finish();
+      return;
+    }
+    if (targetPath) {
+      location.href = targetPath;
+      return;
+    }
+    returning = false;
   }
 
   function getPreviewId() {
@@ -301,11 +312,16 @@
   }
 
   function tick() {
-    if (!rootEl) return;
+    if (!rootEl || returning) return;
     const pid = getPreviewId();
     if (pid) {
       if (pid !== lastPreviewId) runForPreview(pid, false);
     } else {
+      if (location.pathname.includes('/online-application-family-card/applied')) {
+        const saved = getSavedList();
+        const curFull = D.getVueRoot()?.$route?.fullPath || (location.pathname + location.search);
+        if (saved?.fullPath && saved.fullPath === curFull) clearSavedList();
+      }
       saveListContext();
       if (lastPreviewId !== null) {
         lastPreviewId = null;
