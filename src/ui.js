@@ -1,0 +1,360 @@
+(() => {
+  const KN = window.KN;
+  const U = KN.utils;
+  const D = KN.data;
+  const R = KN.rules;
+
+  const STYLE_ID = 'kn-v2-style';
+  const ROOT_ID = 'kn-v2-root';
+  const LIST_KEY = 'kn_v2_last_list';
+
+  let rootEl = null;
+  let pollTimer = null;
+  let lastPreviewId = null;
+  let minimized = false;
+  let running = false;
+  let lastResult = null;
+  let dragState = null;
+
+  const CSS = `
+#${ROOT_ID}{position:fixed;top:12px;right:12px;width:min(440px,calc(100vw - 24px));max-height:calc(100vh - 24px);z-index:2147483640;font-family:"Kalpurush","Noto Sans Bengali","Nirmala UI",system-ui,sans-serif;color:#111827;font-size:15px;line-height:1.5;display:flex;flex-direction:column;background:#ffffff;border:2px solid #1f4e79;border-radius:12px;box-shadow:0 12px 34px rgba(16,24,40,.28);overflow:hidden}
+#${ROOT_ID}.min{width:auto;max-height:none;border-radius:99px}
+#${ROOT_ID} *{box-sizing:border-box}
+#${ROOT_ID} .kn-hd{background:#1f4e79;color:#fff;padding:8px 12px;display:flex;align-items:center;gap:8px;cursor:move;user-select:none;touch-action:none}
+#${ROOT_ID}.min .kn-hd{padding:7px 14px}
+#${ROOT_ID} .kn-title{font-weight:700;font-size:16px;flex:1;white-space:nowrap}
+#${ROOT_ID} .kn-hbtn{background:rgba(255,255,255,.18);color:#fff;border:1px solid rgba(255,255,255,.35);border-radius:6px;padding:3px 9px;font-size:14px;cursor:pointer;font-family:inherit;font-weight:700}
+#${ROOT_ID} .kn-hbtn:hover{background:rgba(255,255,255,.3)}
+#${ROOT_ID} .kn-body{padding:12px;overflow:auto;flex:1;background:#eef2f6}
+#${ROOT_ID}.min .kn-body{display:none}
+#${ROOT_ID} .kn-card{background:#fff;border:1px solid #c9d2dd;border-radius:10px;padding:12px}
+#${ROOT_ID} .kn-back{width:100%;background:#1f7a5c;color:#fff;border:0;border-radius:8px;padding:8px 12px;font-size:15px;font-weight:700;cursor:pointer;margin-bottom:10px;font-family:inherit}
+#${ROOT_ID} .kn-back:hover{background:#165e46}
+#${ROOT_ID} h3{margin:0;font-size:20px;color:#111827}
+#${ROOT_ID} .muted{color:#374151;font-size:14px}
+#${ROOT_ID} .verdict{font-size:18px;font-weight:700;padding:8px 12px;border-radius:8px;margin:10px 0;border:2px solid}
+#${ROOT_ID} .verdict.ok{background:#dcfce7;color:#14532d;border-color:#15803d}
+#${ROOT_ID} .verdict.bad{background:#ffedd5;color:#7c2d12;border-color:#c2410c}
+#${ROOT_ID} .kn-copy{width:100%;background:#c2410c;color:#fff;border:0;border-radius:8px;padding:9px 12px;font-size:15px;font-weight:700;cursor:pointer;margin:0 0 10px;font-family:inherit}
+#${ROOT_ID} .kn-copy:hover{background:#9a3412}
+#${ROOT_ID} .kn-copy.done{background:#15803d}
+#${ROOT_ID} .issue{border:2px solid #c9d2dd;border-left:7px solid #c2410c;border-radius:8px;padding:9px 11px;margin:8px 0;background:#fff}
+#${ROOT_ID} .issue.ok{border-left-color:#15803d}
+#${ROOT_ID} .issue .lab{font-weight:700;display:inline-block;min-width:62px}
+#${ROOT_ID} .issue .p{margin-bottom:6px}
+#${ROOT_ID} .issue .a{background:#f3f7fc;border-radius:6px;padding:6px 9px}
+#${ROOT_ID} .issue .a .lab{color:#1f4e79}
+#${ROOT_ID} .sect{font-size:16px;margin:14px 0 6px;color:#1f4e79;font-weight:700}
+#${ROOT_ID} .comp{border:2px solid #c9d2dd;border-radius:8px;padding:8px 12px;margin:8px 0;background:#fff;font-size:14px}
+#${ROOT_ID} .comp ul,#${ROOT_ID} .comp ol{margin:4px 0 0;padding-left:20px}
+#${ROOT_ID} .risk{font-weight:700;padding:0 8px;border-radius:99px}
+#${ROOT_ID} .risk.bad{background:#fde2e1;color:#9a1c12}
+#${ROOT_ID} .ft-wrap{overflow-x:auto;padding-bottom:4px}
+#${ROOT_ID} .ft{margin:6px 0;min-width:340px}
+#${ROOT_ID} .ft .grid{display:grid;grid-template-columns:1fr 1.6fr 1fr;gap:8px;align-items:start}
+#${ROOT_ID} .ft .cell{min-height:1px;position:relative}
+#${ROOT_ID} .ft .cell.c.down::after{content:"";position:absolute;left:50%;bottom:-8px;height:8px;border-left:3px solid #1d5fa8}
+#${ROOT_ID} .ft .grp{border:2px solid #9db8dc;border-radius:8px;padding:4px 6px 6px;background:#fff}
+#${ROOT_ID} .ft .grp.blood{border-color:#1d5fa8}
+#${ROOT_ID} .ft .grp.marriage{border:2px dashed #b4537a}
+#${ROOT_ID} .ft .grp.other{border-color:#9aa3ad;background:#f6f7f9}
+#${ROOT_ID} .ft .cap{font-size:12px;font-weight:700;margin:0 0 4px;color:#1f4e79}
+#${ROOT_ID} .ft .grp.marriage .cap{color:#8a2f57}
+#${ROOT_ID} .ft .grp.other .cap{color:#374151}
+#${ROOT_ID} .ft .people{display:flex;flex-wrap:wrap;gap:5px}
+#${ROOT_ID} .ft .p{border:1px solid #c9d2dd;border-radius:6px;padding:2px 6px;background:#fff;font-size:12px;line-height:1.3;min-width:82px;max-width:190px}
+#${ROOT_ID} .ft .p b{display:block;font-size:13px}
+#${ROOT_ID} .ft .p.F{border-left:4px solid #c2417b}
+#${ROOT_ID} .ft .p.M{border-left:4px solid #1d5fa8}
+#${ROOT_ID} .ft .p.H{border-left:4px solid #7c3aed}
+#${ROOT_ID} .ft .couple{display:flex;flex-direction:column;align-items:center;gap:2px}
+#${ROOT_ID} .ft .root{border:3px solid #1f4e79;background:#eef4ff}
+#${ROOT_ID} .ft .ring{font-weight:700;color:#8a2f57;font-size:12px}
+#${ROOT_ID} .ft .legend{display:flex;flex-wrap:wrap;gap:4px 12px;font-size:11px;color:#374151;margin-top:6px}
+#${ROOT_ID} .ft .legend i{display:inline-block;width:18px;height:0;vertical-align:middle;margin-right:4px}
+#${ROOT_ID} .ft .note{font-size:11px;color:#374151;margin-top:4px}
+#${ROOT_ID} .thumbs{display:flex;gap:8px;flex-wrap:wrap;margin:8px 0 2px}
+#${ROOT_ID} .thumbs figure{margin:0;font-size:12px;color:#374151;text-align:center;max-width:120px}
+#${ROOT_ID} .thumbs img{height:82px;max-width:116px;object-fit:cover;border:1px solid #c9d2dd;border-radius:6px;display:block;margin:0 auto 2px;background:#fff}
+#${ROOT_ID} .kn-msg{text-align:center;padding:18px 8px;color:#374151;font-size:15px}
+#${ROOT_ID} .kn-err{color:#b42318;font-weight:700;text-align:center;padding:12px}
+`;
+
+  function injectStyle() {
+    if (document.getElementById(STYLE_ID)) return;
+    const st = document.createElement('style');
+    st.id = STYLE_ID;
+    st.textContent = CSS;
+    document.head.appendChild(st);
+  }
+
+  function findListComponent(vm, d = 0) {
+    if (!vm || d > 10) return null;
+    if (vm.$options?.name === 'FamilyCardAppliedList') return vm;
+    for (const c of vm.$children || []) {
+      const hit = findListComponent(c, d + 1);
+      if (hit) return hit;
+    }
+    return null;
+  }
+
+  function saveListContext() {
+    if (!location.pathname.includes('/online-application-family-card/applied')) return;
+    const root = D.getVueRoot();
+    const listVm = findListComponent(root);
+    const fullPath = root?.$route?.fullPath || (location.pathname + location.search);
+    const page = listVm?.options?.page || 1;
+    const perPage = listVm?.options?.itemsPerPage || 10;
+    try {
+      sessionStorage.setItem(LIST_KEY, JSON.stringify({ fullPath, page, perPage, ts: Date.now() }));
+    } catch (e) {}
+  }
+
+  function getSavedList() {
+    try { return JSON.parse(sessionStorage.getItem(LIST_KEY) || 'null'); } catch (e) { return null; }
+  }
+
+  function returnToList() {
+    const saved = getSavedList();
+    const root = D.getVueRoot();
+    if (saved && saved.fullPath && root?.$router) {
+      root.$router.push(saved.fullPath).catch(() => history.back());
+      if (saved.page > 1) {
+        let tries = 0;
+        const iv = setInterval(() => {
+          tries++;
+          const lvm = findListComponent(D.getVueRoot());
+          if (lvm && lvm.options && lvm.optionsReady) {
+            if (lvm.options.page !== saved.page) {
+              lvm.options = { ...lvm.options, page: saved.page };
+            }
+            clearInterval(iv);
+          } else if (tries > 25) clearInterval(iv);
+        }, 200);
+      }
+      return;
+    }
+    history.back();
+  }
+
+  function getPreviewId() {
+    const m = location.pathname.match(/\/online-application-family-card\/preview\/(\d+)/);
+    return m ? m[1] : null;
+  }
+
+  function setMin(v) {
+    minimized = v;
+    if (!rootEl) return;
+    rootEl.classList.toggle('min', minimized);
+    const btn = rootEl.querySelector('#kn-v2-min');
+    if (btn) btn.textContent = minimized ? 'খুলুন' : '−';
+  }
+
+  function bindDragOnce(handle) {
+    const onMove = (e) => {
+      if (!dragState || !rootEl) return;
+      const pt = e.touches ? e.touches[0] : e;
+      const nx = Math.max(4, Math.min(window.innerWidth - 60, dragState.left + (pt.clientX - dragState.x)));
+      const ny = Math.max(4, Math.min(window.innerHeight - 44, dragState.top + (pt.clientY - dragState.y)));
+      rootEl.style.left = nx + 'px';
+      rootEl.style.top = ny + 'px';
+      rootEl.style.right = 'auto';
+    };
+    const onUp = () => { dragState = null; };
+    const onDown = (e) => {
+      if (e.target.closest('button')) return;
+      const pt = e.touches ? e.touches[0] : e;
+      const rect = rootEl.getBoundingClientRect();
+      dragState = { x: pt.clientX, y: pt.clientY, left: rect.left, top: rect.top };
+    };
+    handle.addEventListener('mousedown', onDown);
+    handle.addEventListener('touchstart', onDown, { passive: true });
+    window.addEventListener('mousemove', onMove);
+    window.addEventListener('touchmove', onMove, { passive: true });
+    window.addEventListener('mouseup', onUp);
+    window.addEventListener('touchend', onUp);
+    KN._cleanupDrag = () => {
+      window.removeEventListener('mousemove', onMove);
+      window.removeEventListener('touchmove', onMove);
+      window.removeEventListener('mouseup', onUp);
+      window.removeEventListener('touchend', onUp);
+    };
+  }
+
+  function renderComp(c) {
+    if (!c) return '';
+    return `<div class="comp"><b>খানার গঠন</b> <span class="muted">(সদস্য-তালিকা অনুযায়ী)</span><ul>
+      <li>খানার মোট সদস্য: ${U.bnText(c.total)}</li>
+      <li>পুরুষ (ছেলে শিশুসহ): ${U.bnText(c.male)}</li>
+      <li>নারী (মেয়ে শিশুসহ): ${U.bnText(c.female)}</li>
+      ${c.hijra ? `<li>হিজড়া: ${U.bnText(c.hijra)}</li>` : ''}
+      ${c.children !== null && c.children !== undefined ? `<li>এর মধ্যে শিশু (১৮ বছরের কম): ${U.bnText(c.children)}</li>` : ''}
+    </ul></div>`;
+  }
+
+  function renderIncome(x) {
+    if (!x || x.decision !== 'অসামঞ্জস্যপূর্ণ') return '';
+    return `<div class="comp"><b>আয় বনাম দামি সম্পদ</b><ol>
+      <li>মোট পারিবারিক বার্ষিক আয় (রেমিট্যান্সসহ): ${U.bnText(U.tk(x.household_income))} টাকা${x.remittance ? ' + বিদেশ থেকে অর্থ (পরিমাণ ফরমে নেই)' : ''}</li>
+      <li>সিদ্ধান্ত: <b>${U.esc(x.decision)}</b></li>
+      <li>ঝুঁকি লেভেল: <span class="risk bad">${U.esc(x.risk)}</span></li>
+      <li>বিশদ কারণ: ${U.t(x.reason)}</li>
+    </ol></div>`;
+  }
+
+  function renderThumbs(th) {
+    if (!th) return '';
+    const map = [
+      ['photo', 'আবেদনকারীর ছবি'],
+      ['house', 'বাসার ছবি (স্বয়ংক্রিয় যাচাই নেই, নিজে দেখে নিন)'],
+      ['signature', 'স্বাক্ষর']
+    ];
+    const items = map.filter(([k]) => th[k]).map(([k, cap]) =>
+      `<figure><img src="${U.esc(th[k])}" alt="" loading="lazy" onerror="this.parentElement.style.display='none'"><figcaption>${cap}</figcaption></figure>`
+    );
+    return items.length ? `<div class="thumbs">${items.join('')}</div>` : '';
+  }
+
+  function renderResult(res) {
+    lastResult = res;
+    const body = rootEl.querySelector('#kn-v2-body');
+    const xs = res.action_plan || [];
+    const saved = getSavedList();
+    const backLbl = saved
+      ? `← তালিকায় ফিরুন (পেজ ${U.toBnDigits(saved.page)})`
+      : '← তালিকায় ফিরুন';
+
+    const listHtml = xs.length
+      ? xs.map((x, k) => `<div class="issue">
+          <div class="p"><span class="lab">সমস্যা ${U.bnText(k + 1)}:</span> ${U.t(x.problem)}</div>
+          <div class="a"><span class="lab">করণীয়:</span> ${U.t(x.action)}</div>
+        </div>`).join('')
+      : `<div class="issue ok"><div class="a"><span class="lab">করণীয়:</span> কিছু করতে হবে না।</div></div>`;
+
+    const copyBtn = xs.length
+      ? `<button class="kn-copy" id="kn-v2-copy">📋 সমস্যাগুলো কপি করুন (যাচাইয়ে পেস্টের জন্য)</button>`
+      : '';
+
+    body.innerHTML = `<div class="kn-card">
+      <button class="kn-back" id="kn-v2-back">${backLbl}</button>
+      <h3>${U.esc(res.applicant_name)}</h3>
+      <div class="muted">${U.esc(res.applicant_name_en)}${res.applicant_name_en ? ' · ' : ''}আইডি ${U.bnText(res.application_id || '—')}${res.area ? ' · ' + U.esc(res.area) : ''}</div>
+      <div class="verdict ${xs.length ? 'bad' : 'ok'}">${xs.length ? `${U.bnText(xs.length)}টি সমস্যা পাওয়া গেছে` : 'কোনো সমস্যা নেই'}</div>
+      ${copyBtn}
+      ${listHtml}
+      ${renderIncome(res.income_asset_analysis)}
+      <div class="sect">খানা ও ছবি</div>
+      ${renderComp(res.household_composition)}
+      ${res.family_tree_html ? `<div class="comp"><b>খানার গঠন — পারিবারিক গাছ</b> <span class="muted">(মূলে আবেদনকারী)</span><div class="ft-wrap">${res.family_tree_html}</div></div>` : ''}
+      ${renderThumbs(res.thumbs)}
+    </div>`;
+
+    body.querySelector('#kn-v2-back').onclick = returnToList;
+    const cp = body.querySelector('#kn-v2-copy');
+    if (cp) {
+      cp.onclick = () => {
+        const text = xs.map((x, k) => `${U.bnText(k + 1)}. ${U.bnText(x.problem)}`).join('\n');
+        const done = () => {
+          cp.classList.add('done');
+          cp.textContent = '✅ কপি হয়েছে!';
+          setTimeout(() => {
+            cp.classList.remove('done');
+            cp.textContent = '📋 সমস্যাগুলো কপি করুন (যাচাইয়ে পেস্টের জন্য)';
+          }, 1800);
+        };
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(text).then(done).catch(() => fallbackCopy(text, done));
+        } else {
+          fallbackCopy(text, done);
+        }
+      };
+    }
+  }
+
+  function fallbackCopy(text, cb) {
+    const ta = document.createElement('textarea');
+    ta.value = text;
+    ta.style.cssText = 'position:fixed;opacity:0';
+    document.body.appendChild(ta);
+    ta.select();
+    try { document.execCommand('copy'); } catch (e) {}
+    ta.remove();
+    cb();
+  }
+
+  async function runForPreview(id, force = false) {
+    if (running || (!force && id === lastPreviewId && lastResult)) return;
+    running = true;
+    lastPreviewId = id;
+    setMin(false);
+    const body = rootEl.querySelector('#kn-v2-body');
+    body.innerHTML = '<div class="kn-card"><div class="kn-msg">আবেদনের তথ্য যাচাই হচ্ছে…</div></div>';
+    try {
+      const rec = await D.fetchApplication(id);
+      const res = R.runAudit(rec);
+      renderResult(res);
+    } catch (err) {
+      body.innerHTML = `<div class="kn-card"><div class="kn-err">যাচাই করা যায়নি: ${U.esc(err && err.message ? err.message : err)}</div></div>`;
+    } finally {
+      running = false;
+    }
+  }
+
+  function tick() {
+    if (!rootEl) return;
+    const pid = getPreviewId();
+    if (pid) {
+      if (pid !== lastPreviewId) runForPreview(pid, false);
+    } else {
+      saveListContext();
+      if (lastPreviewId !== null) {
+        lastPreviewId = null;
+        lastResult = null;
+        setMin(true);
+      }
+    }
+  }
+
+  function buildShell() {
+    injectStyle();
+    const old = document.getElementById(ROOT_ID);
+    if (old) old.remove();
+    rootEl = document.createElement('div');
+    rootEl.id = ROOT_ID;
+    rootEl.innerHTML = `
+      <div class="kn-hd" id="kn-v2-drag">
+        <span class="kn-title">🛡️ খানা নিরীক্ষা v2</span>
+        <button class="kn-hbtn" id="kn-v2-ref" title="আবার যাচাই করুন">↻</button>
+        <button class="kn-hbtn" id="kn-v2-min">−</button>
+      </div>
+      <div class="kn-body" id="kn-v2-body"><div class="kn-card"><div class="kn-msg">প্রিভিউ পেইজ খুললে স্বয়ংক্রিয় যাচাই চলবে।</div></div></div>
+    `;
+    document.body.appendChild(rootEl);
+    bindDragOnce(rootEl.querySelector('#kn-v2-drag'));
+    rootEl.querySelector('#kn-v2-min').onclick = () => setMin(!minimized);
+    rootEl.querySelector('#kn-v2-ref').onclick = () => {
+      const pid = getPreviewId();
+      if (pid) runForPreview(pid, true);
+    };
+  }
+
+  KN.ui = {
+    init() {
+      buildShell();
+      const pid = getPreviewId();
+      if (pid) runForPreview(pid, true);
+      else { saveListContext(); setMin(true); }
+      pollTimer = setInterval(tick, 450);
+    }
+  };
+
+  KN.destroy = () => {
+    if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }
+    if (KN._cleanupDrag) { KN._cleanupDrag(); KN._cleanupDrag = null; }
+    const el = document.getElementById(ROOT_ID);
+    if (el) el.remove();
+    const st = document.getElementById(STYLE_ID);
+    if (st) st.remove();
+    rootEl = null;
+  };
+})();
