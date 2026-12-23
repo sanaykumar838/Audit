@@ -4,7 +4,7 @@
   const D = KN.data;
   const R = KN.rules;
 
-  const UI_VERSION = 'v2.5';
+  const UI_VERSION = 'v2.6';
   const STYLE_ID = 'kn-v2-style';
   const ROOT_ID = 'kn-v2-root';
   const LIST_KEY = 'kn_v2_last_list';
@@ -26,6 +26,16 @@
   let currentPageRows = [];
   let lastListRenderSig = '';
   const pageItemMap = new Map();
+
+  const fmtText = (s) => U.esc(U.bnText(s == null ? '' : String(s))).replace(/\n/g, '<br>');
+
+  const isIncompleteAddrIssue = (x) => {
+    if (!x) return false;
+    const code = String(x.code || x.rule || x.id || '').toUpperCase();
+    if (code === 'A-1') return true;
+    const prob = String(x.problem || '');
+    return /ঠিকানা\s*অসম্পূর্ণ/.test(prob) || /গ্রাম\/পা[ড়ড়]া\/বা[ড়ড়]ির\s*পরিচ[য়য়]\s*নেই/.test(prob);
+  };
 
   const loadedAt = (() => {
     const now = new Date();
@@ -714,7 +724,7 @@
       <li>মোট পারিবারিক বার্ষিক আয় (রেমিট্যান্সসহ): ${U.bnText(U.tk(x.household_income))} টাকা${x.remittance ? ' + বিদেশ থেকে অর্থ (পরিমাণ ফরমে নেই)' : ''}</li>
       <li>সিদ্ধান্ত: <b>${U.esc(x.decision)}</b></li>
       <li>ঝুঁকি লেভেল: <span class="risk bad">${U.esc(x.risk)}</span></li>
-      <li>বিশদ কারণ: ${U.t(x.reason)}</li>
+      <li>বিশদ কারণ: ${fmtText(x.reason)}</li>
     </ol></div>`;
   }
 
@@ -744,8 +754,8 @@
     const body = rootEl.querySelector('#kn-v2-body');
     const listHtml = xs.length
       ? xs.map((x, k) => `<div class="issue">
-          <div class="p"><span class="lab">সমস্যা ${U.bnText(k + 1)}:</span> ${U.t(x.problem)}</div>
-          <div class="a"><span class="lab">করণীয়:</span> ${U.t(x.action)}</div>
+          <div class="p"><span class="lab">সমস্যা ${U.bnText(k + 1)}:</span> ${fmtText(x.problem)}</div>
+          <div class="a"><span class="lab">করণীয়:</span> ${fmtText(x.action)}</div>
         </div>`).join('')
       : `<div class="issue ok"><div class="a"><span class="lab">করণীয়:</span> কিছু করতে হবে না।</div></div>`;
 
@@ -819,6 +829,9 @@
       const rec = await D.fetchApplication(id);
       if (seq !== runSeq || getPreviewId() !== id) return;
       const res = R.runAudit(rec);
+      if (Array.isArray(res?.action_plan)) {
+        res.action_plan = res.action_plan.filter((x) => !isIncompleteAddrIssue(x));
+      }
       renderResult(res, id);
     } catch (err) {
       if (seq !== runSeq || getPreviewId() !== id) return;
