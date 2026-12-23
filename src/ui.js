@@ -4,6 +4,7 @@
   const D = KN.data;
   const R = KN.rules;
 
+  const UI_VERSION = 'v2.1';
   const STYLE_ID = 'kn-v2-style';
   const ROOT_ID = 'kn-v2-root';
   const LIST_KEY = 'kn_v2_last_list';
@@ -18,6 +19,20 @@
   let lastResult = null;
   let dragState = null;
 
+  const loadedAt = (() => {
+    const now = new Date();
+    const hh = String(now.getHours()).padStart(2, '0');
+    const mm = String(now.getMinutes()).padStart(2, '0');
+    return U.toBnDigits(`${hh}:${mm}`);
+  })();
+
+  function detectDataVersion() {
+    if (D?.VERSION) return { label: D.VERSION, ok: true };
+    if (typeof D?.ensureLookups !== 'function') return { label: 'Zero-API', ok: true };
+    if (String(D.ensureLookups).includes('lookupsPromise')) return { label: 'v2.1 (নতুন)', ok: true };
+    return { label: 'v2.0 (পুরোনো)', ok: false };
+  }
+
   const CSS = `
 #${ROOT_ID}{position:fixed;top:12px;right:12px;width:min(440px,calc(100vw - 24px));max-height:calc(100vh - 24px);z-index:2147483640;font-family:"Kalpurush","Noto Sans Bengali","Nirmala UI",system-ui,sans-serif;color:#111827;font-size:15px;line-height:1.5;display:flex;flex-direction:column;background:#ffffff;border:2px solid #1f4e79;border-radius:12px;box-shadow:0 12px 34px rgba(16,24,40,.28);overflow:hidden}
 #${ROOT_ID}.min{width:auto;max-height:none;border-radius:99px}
@@ -28,7 +43,10 @@
 #${ROOT_ID} .kn-hbtn{background:rgba(255,255,255,.18);color:#fff;border:1px solid rgba(255,255,255,.35);border-radius:6px;padding:3px 9px;font-size:14px;cursor:pointer;font-family:inherit;font-weight:700}
 #${ROOT_ID} .kn-hbtn:hover{background:rgba(255,255,255,.3)}
 #${ROOT_ID} .kn-body{padding:12px;overflow:auto;flex:1;background:#eef2f6}
-#${ROOT_ID}.min .kn-body{display:none}
+#${ROOT_ID}.min .kn-body,#${ROOT_ID}.min .kn-ver{display:none}
+#${ROOT_ID} .kn-ver{background:#e2e8f0;color:#334155;font-size:12px;padding:4px 10px;border-top:1px solid #cbd5e1;display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap}
+#${ROOT_ID} .kn-ver .ok{color:#15803d;font-weight:700}
+#${ROOT_ID} .kn-ver .warn{color:#b42318;font-weight:700}
 #${ROOT_ID} .kn-card{background:#fff;border:1px solid #c9d2dd;border-radius:10px;padding:12px}
 #${ROOT_ID} .kn-back{width:100%;background:#1f7a5c;color:#fff;border:0;border-radius:8px;padding:8px 12px;font-size:15px;font-weight:700;cursor:pointer;margin-bottom:10px;font-family:inherit}
 #${ROOT_ID} .kn-back:hover{background:#165e46}
@@ -137,7 +155,6 @@
       setTimeout(() => { returning = false; }, 900);
     };
 
-    // Normal back navigation when user came from the list page (no forced table overwrite)
     if (cameFromList && window.history.length > 1) {
       if (root?.$router && typeof root.$router.back === 'function') {
         root.$router.back();
@@ -148,7 +165,6 @@
       return;
     }
 
-    // Direct preview URL fallback
     if (root?.$router && typeof root.$router.replace === 'function') {
       Promise.resolve(root.$router.replace(fallbackPath)).catch(() => {
         location.href = fallbackPath;
@@ -349,15 +365,20 @@
     injectStyle();
     const old = document.getElementById(ROOT_ID);
     if (old) old.remove();
+    const dv = detectDataVersion();
     rootEl = document.createElement('div');
     rootEl.id = ROOT_ID;
     rootEl.innerHTML = `
       <div class="kn-hd" id="kn-v2-drag">
-        <span class="kn-title">🛡️ খানা নিরীক্ষা v2</span>
+        <span class="kn-title">🛡️ খানা নিরীক্ষা ${UI_VERSION}</span>
         <button class="kn-hbtn" id="kn-v2-ref" title="আবার যাচাই করুন">↻</button>
         <button class="kn-hbtn" id="kn-v2-min">−</button>
       </div>
       <div class="kn-body" id="kn-v2-body"><div class="kn-card"><div class="kn-msg">প্রিভিউ পেইজ খুললে স্বয়ংক্রিয় যাচাই চলবে।</div></div></div>
+      <div class="kn-ver" id="kn-v2-ver">
+        <span>UI: <b>${UI_VERSION}</b> · Data: <span class="${dv.ok ? 'ok' : 'warn'}">${U.esc(dv.label)}</span></span>
+        <span>লোড: ${loadedAt}</span>
+      </div>
     `;
     document.body.appendChild(rootEl);
     bindDragOnce(rootEl.querySelector('#kn-v2-drag'));
@@ -368,6 +389,7 @@
     };
   }
 
+  KN.version = UI_VERSION;
   KN.ui = {
     init() {
       buildShell();
