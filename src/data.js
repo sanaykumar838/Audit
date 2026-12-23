@@ -215,7 +215,8 @@
   };
 
   let lookupCache = { ...FALLBACK_LOOKUPS };
-  let lookupsLoaded = false;
+  let lookupsPromise = null;
+  const inFlight = new Map();
 
   D.getVueRoot = () => {
     const app = document.querySelector('#app');
@@ -231,48 +232,83 @@
       r?.$store?.state?.token ||
       localStorage.getItem('familyCardToken') ||
       localStorage.getItem('token') ||
+      sessionStorage.getItem('familyCardToken') ||
+      sessionStorage.getItem('token') ||
       ''
     );
   };
 
   D.ensureLookups = async (tok) => {
-    if (lookupsLoaded || !tok) return lookupCache;
-    lookupsLoaded = true;
-    const types = [2, 8, 11, 32, 34, 38, 41, 43, 44, 45];
-    const headers = { Authorization: 'Bearer ' + tok, Accept: 'application/json' };
-    await Promise.all(types.map(async (t) => {
-      try {
-        const res = await fetch(`${API_ORIGIN}/global/lookup/get/${t}?lang=bn`, { headers });
-        if (!res.ok) return;
-        const j = await res.json();
-        const arr = Array.isArray(j)
-          ? j
-          : (Array.isArray(j?.data) ? j.data : Object.values(j || {}).find(Array.isArray) || []);
-        for (const item of arr) {
-          if (item && item.id != null) {
-            const label = String(item.value_bn || item.name_bn || item.value_en || item.name_en || '').trim();
-            if (label) lookupCache[+item.id] = label;
+    if (!tok) return lookupCache;
+    if (lookupsPromise) return lookupsPromise;
+
+    lookupsPromise = (async () => {
+      const types = [2, 8, 11, 32, 34, 38, 41, 43, 44, 45];
+      const headers = { Authorization: 'Bearer ' + tok, Accept: 'application/json' };
+      let okCount = 0;
+
+      await Promise.all(types.map(async (t) => {
+        try {
+          const res = await fetch(`${API_ORIGIN}/global/lookup/get/${t}?lang=bn`, { headers });
+          if (!res.ok) return;
+          okCount++;
+          const j = await res.json();
+          const arr = Array.isArray(j)
+            ? j
+            : (Array.isArray(j?.data)
+                ? j.data
+                : (Array.isArray(j?.data?.data)
+                    ? j.data.data
+                    : Object.values(j || {}).find(Array.isArray) || []));
+          for (const item of arr) {
+            if (item && item.id != null) {
+              const label = String(item.value_bn || item.name_bn || item.value_en || item.name_en || '').trim();
+              if (label) lookupCache[+item.id] = label;
+            }
           }
-        }
-      } catch (e) {}
-    }));
-    return lookupCache;
+        } catch (e) {}
+      }));
+
+      if (okCount === 0) lookupsPromise = null;
+      return lookupCache;
+    })();
+
+    return lookupsPromise;
   };
 
   // ---- Normalizer helpers (exact port of normalize.pyc) ----
+  const pickVal = (...vals) => {
+    for (const v of vals) {
+      if (v !== null && v !== undefined && String(v).trim() !== '') {
+        return String(v).trim();
+      }
+    }
+    return '';
+  };
+
+  const objLabel = (o) => {
+    if (!o || typeof o !== 'object') return '';
+    return pickVal(o.value_bn, o.name_bn, o.value_en, o.name_en);
+  };
+
   const codeOf = (raw, opts, cutoff = 0.6) => {
     if (U.isNa(raw)) return null;
     return U.bestOption(String(raw), opts, cutoff)[0];
   };
+
   const yesnoOf = (raw) => {
     if (typeof raw === 'boolean') return raw;
+    if (raw === 1 || raw === '1') return true;
+    if (raw === 0 || raw === '0') return false;
     if (U.isNa(raw)) return null;
     const s = String(raw).trim();
+    const sl = s.toLowerCase();
     const sk = U.skeleton(s);
-    if (sk === 'হ' || sk === 'হযা' || sk === 'হযাঁ' || s.startsWith('হ') || s.toLowerCase() === 'yes') return true;
-    if (sk === 'ন' || s.toLowerCase() === 'no') return false;
+    if (sk === 'হ' || sk === 'হযা' || sk === 'হযাঁ' || s.startsWith('হ') || sl === 'yes' || sl === 'true') return true;
+    if (sk === 'ন' || sl === 'no' || sl === 'false') return false;
     return null;
   };
+
   const relationOf = (raw) => {
     if (U.isNa(raw)) return null;
     const r = String(raw).trim();
@@ -281,6 +317,7 @@
     if (sk === 'ম' || sk === 'সতর' || sk === 'সবম') return 'spouse';
     return codeOf(r, D.RELATION, 0.5);
   };
+
   const landOf = (raw) => {
     if (U.isNa(raw)) return null;
     const s = String(raw);
@@ -295,6 +332,7 @@
     }
     return null;
   };
+
   const ageBandOf = (raw) => {
     if (!raw) return null;
     const nums = (U.toAsciiDigits(raw).match(/\d+/g) || []).map((x) => parseInt(x, 10));
@@ -346,7 +384,7 @@
     for (const x of subs) {
       const pid = +x.parent_id;
       const pbn = String(x.parent?.name_bn || '');
-      const val = String(x.name_bn || x.pivot?.value || x.value || x.name_en || '').trim();
+      const val = pickVal(x.name_bn, x.pivot?.value, x.value, x.name_en);
       if (pid === 47 || pbn.includes('পরিসম্পদ')) {
         if (val && !U.isNa(val)) assetRawList.push(val);
       } else {
@@ -357,7 +395,7 @@
       if (subByPid[pid] !== undefined) return subByPid[pid];
       if (!rx) return '';
       const hit = subs.find((x) => rx.test(String(x.parent?.name_bn || '') + ' ' + String(x.parent?.name_en || '')));
-      return hit ? String(hit.name_bn || hit.pivot?.value || hit.value || hit.name_en || '').trim() : '';
+      return hit ? pickVal(hit.name_bn, hit.pivot?.value, hit.value, hit.name_en) : '';
     };
 
     // 2. Additional fields
@@ -365,13 +403,13 @@
     const addiByFid = {};
     for (const x of addis) {
       const fid = +x.additional_field_id;
-      addiByFid[fid] = String(x.value_bn ?? x.pivot?.value ?? x.value ?? x.value_en ?? '').trim();
+      addiByFid[fid] = pickVal(x.value_bn, x.pivot?.value, x.value, x.value_en);
     }
     const getAddi = (fid, rx) => {
       if (addiByFid[fid] !== undefined) return addiByFid[fid];
       if (!rx) return '';
       const hit = addis.find((x) => rx.test(String(x.allow_addi_field?.name_bn || '') + ' ' + String(x.allow_addi_field?.name_en || '')));
-      return hit ? String(hit.value_bn ?? hit.pivot?.value ?? hit.value ?? hit.value_en ?? '').trim() : '';
+      return hit ? pickVal(hit.value_bn, hit.pivot?.value, hit.value, hit.value_en) : '';
     };
 
     // 3. Assets
@@ -390,12 +428,13 @@
     const isMfs = (+a.account_type === 2) || (!!a.mfs && !a.bank);
     const rawAccNo = U.toAsciiDigits(a.account_number || '').replace(/\s+/g, '');
     const rawMfsNo = U.toAsciiDigits(a.mfs_number || '').replace(/\s+/g, '');
-    const accOwnerRaw = String(a.account_owner?.value_bn || a.account_owner?.name_bn || '').trim();
+    const accOwnerRaw = objLabel(a.account_owner);
     const nomRelRaw = String(
-      a.get_nominee_relationship?.value_bn ||
-      a.get_nominee_relationship?.name_bn ||
+      objLabel(a.get_nominee_relationship) ||
       lk(a.nominee_relation_with_beneficiary) ||
-      (typeof a.nominee_relation_with_beneficiary === 'string' ? a.nominee_relation_with_beneficiary : '')
+      (typeof a.nominee_relation_with_beneficiary === 'string' && !/^\d+$/.test(a.nominee_relation_with_beneficiary.trim())
+        ? a.nominee_relation_with_beneficiary
+        : '')
     ).trim();
 
     // 6. Family members (use application.family_members for complete fields)
@@ -406,15 +445,15 @@
     const members = rawMembers.map((m, idx) => {
       const dobRaw = m.dob || m.date_of_birth || '';
       const dob = U.parseDate(dobRaw);
-      const relRaw = String(m.relationship?.value_bn || m.relationship?.name_bn || lk(m.relationship_id) || '').trim();
-      const genderRaw = lk(m.gender_id) || String(m.gender?.value_bn || '');
+      const relRaw = objLabel(m.relationship) || lk(m.relationship_id);
+      const genderRaw = lk(m.gender_id) || objLabel(m.gender);
       const marId = m.maritial_status_id ?? m.marital_status_id;
-      const marRaw = lk(marId) || String(m.marital_status?.value_bn || '');
-      const eduRaw = lk(m.education_status_id);
-      const litRaw = lk(m.literacy_id);
-      const healthRaw = lk(m.health_condition_id);
-      const livRaw = lk(m.livelihood_profession_id);
-      const disTypeRaw = lk(m.disability_type_id);
+      const marRaw = lk(marId) || objLabel(m.marital_status) || objLabel(m.maritial_status);
+      const eduRaw = lk(m.education_status_id) || objLabel(m.education_status);
+      const litRaw = lk(m.literacy_id) || objLabel(m.literacy);
+      const healthRaw = lk(m.health_condition_id) || objLabel(m.health_condition);
+      const livRaw = lk(m.livelihood_profession_id) || objLabel(m.livelihood_profession);
+      const disTypeRaw = lk(m.disability_type_id) || objLabel(m.disability_type);
       const idType = String(m.verification_type) === '1'
         ? 'NID'
         : (String(m.verification_type) === '2' ? 'BRN' : null);
@@ -465,8 +504,8 @@
     const appDob = U.parseDate(appDobRaw);
     const ageField = U.parseIntBn(a.age);
     const appAge = ageField !== null ? ageField : (appDob && refDate ? U.ageOn(appDob, refDate) : null);
-    const appGenderRaw = lk(a.gender_id) || String(a.gender?.value_bn || '');
-    const appMaritalRaw = String(a.marital_status?.value_bn || lk(a.marital_status_id) || '');
+    const appGenderRaw = lk(a.gender_id) || objLabel(a.gender);
+    const appMaritalRaw = objLabel(a.marital_status) || lk(a.marital_status_id);
     const locCode = codeOf(getSub(530, /অবস্থিত|Location/i), D.LOCATION);
     const isUrban = D.URBAN.has(locCode)
       || (+a.current_location_type_id === 1)
@@ -558,16 +597,29 @@
   };
 
   D.fetchApplication = async (id) => {
+    const key = String(id || '');
+    if (inFlight.has(key)) return inFlight.get(key);
+
     const tok = D.getToken();
     if (!tok) throw new Error('লগইন টোকেন পাওয়া যায়নি — পোর্টালে লগইন করা আছে কি না দেখুন।');
-    await D.ensureLookups(tok);
-    const res = await fetch(`${API_ORIGIN}/family-card/applications/applied/${id}?lang=bn`, {
-      headers: { Authorization: 'Bearer ' + tok, Accept: 'application/json' },
-      cache: 'no-store'
-    });
-    if (!res.ok) throw new Error(`API ত্রুটি (${res.status})`);
-    const json = await res.json();
-    return D.normalizeApiResponse(json);
+
+    const req = (async () => {
+      await D.ensureLookups(tok);
+      const res = await fetch(`${API_ORIGIN}/family-card/applications/applied/${key}?lang=bn`, {
+        headers: { Authorization: 'Bearer ' + tok, Accept: 'application/json' },
+        cache: 'no-store'
+      });
+      if (!res.ok) throw new Error(`API ত্রুটি (${res.status})`);
+      const json = await res.json();
+      return D.normalizeApiResponse(json);
+    })();
+
+    inFlight.set(key, req);
+    try {
+      return await req;
+    } finally {
+      inFlight.delete(key);
+    }
   };
 
   KN.data = D;
