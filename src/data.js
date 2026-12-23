@@ -4,6 +4,14 @@
   const D = {};
   const API_ORIGIN = 'https://familycard-api.bhata.gov.bd/api/v1';
 
+  D.VERSION = 'v2.2 (PMT-Fix)';
+
+  const normBn = (s) => String(s ?? '')
+    .replace(/\u09DF/g, '\u09AF\u09BC')
+    .replace(/\u09DC/g, '\u09A1\u09BC')
+    .replace(/\u09DD/g, '\u09A2\u09BC')
+    .trim();
+
   // ---- Option maps (exact port of normalize.pyc) ----
   D.GENDER = {
     F: ['নারী', 'মহিলা'],
@@ -158,6 +166,18 @@
     heater: ['হিটার/ইনডাকশন চুলা'],
     dish: ['ভিসিআর/ভিসিপি/ডিশ সংযোগ']
   };
+
+  // Normalize all option strings so nukta variants (য়/য়, ড়/ড়, ঢ়/ঢ়) always match
+  for (const map of [
+    D.GENDER, D.MARITAL, D.RELATION, D.LABORER, D.WALL, D.ROOF, D.FLOOR,
+    D.TOILET, D.WATER, D.FUEL, D.ELECTRICITY, D.TENURE, D.LOCATION,
+    D.HEALTH, D.OCC, D.ASSETS
+  ]) {
+    for (const k of Object.keys(map)) {
+      map[k] = map[k].map(normBn);
+    }
+  }
+
   D.ASSET_BN = {
     computer: 'কম্পিউটার/ল্যাপটপ', car: 'মোটর কার', motorcycle: 'মোটরসাইকেল',
     tv: 'টেলিভিশন', mobile: 'মোবাইল ফোন', camera: 'ক্যামেরা',
@@ -262,7 +282,7 @@
                     : Object.values(j || {}).find(Array.isArray) || []));
           for (const item of arr) {
             if (item && item.id != null) {
-              const label = String(item.value_bn || item.name_bn || item.value_en || item.name_en || '').trim();
+              const label = normBn(item.value_bn || item.name_bn || item.value_en || item.name_en || '');
               if (label) lookupCache[+item.id] = label;
             }
           }
@@ -288,12 +308,12 @@
 
   const objLabel = (o) => {
     if (!o || typeof o !== 'object') return '';
-    return pickVal(o.value_bn, o.name_bn, o.value_en, o.name_en);
+    return normBn(pickVal(o.value_bn, o.name_bn, o.value_en, o.name_en));
   };
 
   const codeOf = (raw, opts, cutoff = 0.6) => {
     if (U.isNa(raw)) return null;
-    return U.bestOption(String(raw), opts, cutoff)[0];
+    return U.bestOption(normBn(raw), opts, cutoff)[0];
   };
 
   const yesnoOf = (raw) => {
@@ -301,7 +321,7 @@
     if (raw === 1 || raw === '1') return true;
     if (raw === 0 || raw === '0') return false;
     if (U.isNa(raw)) return null;
-    const s = String(raw).trim();
+    const s = normBn(raw);
     const sl = s.toLowerCase();
     const sk = U.skeleton(s);
     if (sk === 'হ' || sk === 'হযা' || sk === 'হযাঁ' || s.startsWith('হ') || sl === 'yes' || sl === 'true') return true;
@@ -311,7 +331,7 @@
 
   const relationOf = (raw) => {
     if (U.isNa(raw)) return null;
-    const r = String(raw).trim();
+    const r = normBn(raw);
     if (r === 'ী' || r === '্রী') return 'spouse';
     const sk = U.skeleton(r);
     if (sk === 'ম' || sk === 'সতর' || sk === 'সবম') return 'spouse';
@@ -320,7 +340,7 @@
 
   const landOf = (raw) => {
     if (U.isNa(raw)) return null;
-    const s = String(raw);
+    const s = normBn(raw);
     const t = U.toAsciiDigits(s);
     const nums = (t.match(/\d+(?:\.\d+)?/g) || []).map(Number);
     if (/নেই|নই|জমি নেই/.test(s) && !nums.length) return 'none';
@@ -354,7 +374,7 @@
     let guard = 0;
     while (cur && typeof cur === 'object' && guard < 10) {
       guard++;
-      const bn = String(cur.name_bn || '').trim();
+      const bn = normBn(cur.name_bn || '');
       const en = String(cur.name_en || '').trim();
       const val = bn || en;
       if (bn) out.adminAll.push(bn);
@@ -372,44 +392,77 @@
 
   D.normalizeApiResponse = (json) => {
     const a = json.application || json || {};
-    const lk = (id) => (id !== null && id !== undefined && lookupCache[+id]) ? lookupCache[+id] : '';
+    const lk = (id) => (id !== null && id !== undefined && lookupCache[+id]) ? normBn(lookupCache[+id]) : '';
 
     const bdt = U.parseIsoToBdt(a.created_at || a.updated_at);
     const refDate = bdt ? bdt.refDate : null;
 
-    // 1. Subvariables (PMT)
-    const subs = a.subvariable || [];
+    // 1. Subvariables (PMT) — supports both grouped {header, values[]} and flat formats
+    const subs = Array.isArray(a.subvariable) ? a.subvariable : [];
+    const subEntries = [];
     const subByPid = {};
     const assetRawList = [];
+
     for (const x of subs) {
-      const pid = +x.parent_id;
-      const pbn = String(x.parent?.name_bn || '');
-      const val = pickVal(x.name_bn, x.pivot?.value, x.value, x.name_en);
-      if (pid === 47 || pbn.includes('পরিসম্পদ')) {
-        if (val && !U.isNa(val)) assetRawList.push(val);
+      if (!x || typeof x !== 'object') continue;
+      if (x.header && Array.isArray(x.values)) {
+        const pid = +x.header.id;
+        const pbn = normBn(x.header.name_bn || '');
+        const pen = String(x.header.name_en || '');
+        const vals = x.values
+          .map((v) => normBn(pickVal(v?.name_bn, v?.pivot?.value, v?.value, v?.name_en)))
+          .filter((v) => v !== '');
+        if (pid === 47 || pbn.includes('পরিসম্পদ')) {
+          for (const val of vals) {
+            if (!U.isNa(val)) assetRawList.push(val);
+          }
+        } else if (vals.length) {
+          const joined = vals.join(', ');
+          subByPid[pid] = joined;
+          subEntries.push({ pid, pbn, pen, val: joined });
+        }
       } else {
-        subByPid[pid] = val;
+        const pid = +x.parent_id;
+        const pbn = normBn(x.parent?.name_bn || '');
+        const pen = String(x.parent?.name_en || '');
+        const val = normBn(pickVal(x.name_bn, x.pivot?.value, x.value, x.name_en));
+        if (pid === 47 || pbn.includes('পরিসম্পদ')) {
+          if (val && !U.isNa(val)) assetRawList.push(val);
+        } else if (val !== '') {
+          subByPid[pid] = val;
+          subEntries.push({ pid, pbn, pen, val });
+        }
       }
     }
     const getSub = (pid, rx) => {
       if (subByPid[pid] !== undefined) return subByPid[pid];
       if (!rx) return '';
-      const hit = subs.find((x) => rx.test(String(x.parent?.name_bn || '') + ' ' + String(x.parent?.name_en || '')));
-      return hit ? pickVal(hit.name_bn, hit.pivot?.value, hit.value, hit.name_en) : '';
+      const hit = subEntries.find((e) => rx.test(e.pbn + ' ' + e.pen));
+      return hit ? hit.val : '';
     };
 
-    // 2. Additional fields
-    const addis = a.allow_addi_field_value || [];
+    // 2. Additional fields (with fallback to unique_additional_fields)
+    const addis = Array.isArray(a.allow_addi_field_value) ? a.allow_addi_field_value : [];
     const addiByFid = {};
     for (const x of addis) {
       const fid = +x.additional_field_id;
-      addiByFid[fid] = pickVal(x.value_bn, x.pivot?.value, x.value, x.value_en);
+      const val = normBn(pickVal(x.value_bn, x.pivot?.value, x.value, x.value_en));
+      if (val !== '') addiByFid[fid] = val;
+    }
+    if (json.unique_additional_fields && typeof json.unique_additional_fields === 'object') {
+      for (const [k, obj] of Object.entries(json.unique_additional_fields)) {
+        const fid = +(obj?.id ?? k);
+        if (addiByFid[fid] !== undefined) continue;
+        const firstVal = Array.isArray(obj?.allow_addi_field_values) ? obj.allow_addi_field_values[0] : null;
+        const val = normBn(pickVal(firstVal?.value_bn, firstVal?.value, obj?.pivot?.value, firstVal?.value_en));
+        if (val !== '') addiByFid[fid] = val;
+      }
     }
     const getAddi = (fid, rx) => {
       if (addiByFid[fid] !== undefined) return addiByFid[fid];
       if (!rx) return '';
-      const hit = addis.find((x) => rx.test(String(x.allow_addi_field?.name_bn || '') + ' ' + String(x.allow_addi_field?.name_en || '')));
-      return hit ? pickVal(hit.value_bn, hit.pivot?.value, hit.value, hit.value_en) : '';
+      const hit = addis.find((x) => rx.test(normBn(x.allow_addi_field?.name_bn || '') + ' ' + String(x.allow_addi_field?.name_en || '')));
+      return hit ? normBn(pickVal(hit.value_bn, hit.pivot?.value, hit.value, hit.value_en)) : '';
     };
 
     // 3. Assets
@@ -429,13 +482,13 @@
     const rawAccNo = U.toAsciiDigits(a.account_number || '').replace(/\s+/g, '');
     const rawMfsNo = U.toAsciiDigits(a.mfs_number || '').replace(/\s+/g, '');
     const accOwnerRaw = objLabel(a.account_owner);
-    const nomRelRaw = String(
+    const nomRelRaw = normBn(
       objLabel(a.get_nominee_relationship) ||
       lk(a.nominee_relation_with_beneficiary) ||
       (typeof a.nominee_relation_with_beneficiary === 'string' && !/^\d+$/.test(a.nominee_relation_with_beneficiary.trim())
         ? a.nominee_relation_with_beneficiary
         : '')
-    ).trim();
+    );
 
     // 6. Family members (use application.family_members for complete fields)
     const rawMembers = (Array.isArray(a.family_members) && a.family_members.length)
@@ -491,7 +544,7 @@
     // 7. Cash usages
     const cashList = json.cash_usages || a.cash_usages || [];
     const moneyItems = cashList.map((x) => [
-      String(x.value_bn || x.value_en || '').trim(),
+      normBn(x.value_bn || x.value_en || ''),
       U.parseIntBn(x.amount) || 0,
       String(x.keyword || ''),
       x.lookup_id ?? null
