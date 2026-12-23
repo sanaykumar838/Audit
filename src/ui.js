@@ -4,7 +4,7 @@
   const D = KN.data;
   const R = KN.rules;
 
-  const UI_VERSION = 'v2.1';
+  const UI_VERSION = 'v2.2';
   const STYLE_ID = 'kn-v2-style';
   const ROOT_ID = 'kn-v2-root';
   const LIST_KEY = 'kn_v2_last_list';
@@ -48,9 +48,14 @@
 #${ROOT_ID} .kn-ver .ok{color:#15803d;font-weight:700}
 #${ROOT_ID} .kn-ver .warn{color:#b42318;font-weight:700}
 #${ROOT_ID} .kn-card{background:#fff;border:1px solid #c9d2dd;border-radius:10px;padding:12px}
+#${ROOT_ID} .kn-run{width:100%;background:#1f4e79;color:#fff;border:0;border-radius:9px;padding:12px 14px;font-size:16px;font-weight:700;cursor:pointer;margin-bottom:8px;font-family:inherit;box-shadow:0 4px 10px rgba(31,78,121,.22)}
+#${ROOT_ID} .kn-run:hover{background:#163a5c}
+#${ROOT_ID} .kn-run:disabled{opacity:.65;cursor:wait}
+#${ROOT_ID} .kn-hint{text-align:center;color:#475569;font-size:13px;margin:2px 0 10px}
 #${ROOT_ID} .kn-back{width:100%;background:#1f7a5c;color:#fff;border:0;border-radius:8px;padding:8px 12px;font-size:15px;font-weight:700;cursor:pointer;margin-bottom:10px;font-family:inherit}
 #${ROOT_ID} .kn-back:hover{background:#165e46}
 #${ROOT_ID} .kn-back:disabled{opacity:.65;cursor:wait}
+#${ROOT_ID} .kn-back.sub{margin-bottom:0}
 #${ROOT_ID} h3{margin:0;font-size:20px;color:#111827}
 #${ROOT_ID} .muted{color:#374151;font-size:14px}
 #${ROOT_ID} .verdict{font-size:18px;font-weight:700;padding:8px 12px;border-radius:8px;margin:10px 0;border:2px solid}
@@ -136,6 +141,13 @@
     try { return JSON.parse(sessionStorage.getItem(LIST_KEY) || 'null'); } catch (e) { return null; }
   }
 
+  function getBackLabel() {
+    const saved = getSavedList();
+    return (saved && saved.page > 1)
+      ? `← তালিকায় ফিরুন (শেষ পেজ: ${U.toBnDigits(saved.page)})`
+      : '← তালিকায় ফিরুন';
+  }
+
   function returnToList() {
     if (returning) return;
     returning = true;
@@ -219,6 +231,29 @@
     };
   }
 
+  function renderIdle() {
+    const body = rootEl?.querySelector('#kn-v2-body');
+    if (!body) return;
+    body.innerHTML = '<div class="kn-card"><div class="kn-msg">প্রিভিউ পেইজ খুললে এখানে <b>খানা নিরীক্ষা</b> বাটন দেখাবে।</div></div>';
+  }
+
+  function renderReadyForPreview(id) {
+    setMin(false);
+    const body = rootEl?.querySelector('#kn-v2-body');
+    if (!body) return;
+
+    body.innerHTML = `<div class="kn-card">
+      <button class="kn-run" id="kn-v2-run">🛡️ খানা নিরীক্ষা</button>
+      <div class="kn-hint">এই আবেদনটি যাচাই করতে উপরের বাটনে চাপুন</div>
+      <button class="kn-back sub" id="kn-v2-back">${getBackLabel()}</button>
+    </div>`;
+
+    const runBtn = body.querySelector('#kn-v2-run');
+    const backBtn = body.querySelector('#kn-v2-back');
+    if (runBtn) runBtn.onclick = () => runForPreview(id);
+    if (backBtn) backBtn.onclick = returnToList;
+  }
+
   function renderComp(c) {
     if (!c) return '';
     return `<div class="comp"><b>খানার গঠন</b> <span class="muted">(সদস্য-তালিকা অনুযায়ী)</span><ul>
@@ -257,10 +292,6 @@
     lastResult = res;
     const body = rootEl.querySelector('#kn-v2-body');
     const xs = res.action_plan || [];
-    const saved = getSavedList();
-    const backLbl = (saved && saved.page > 1)
-      ? `← তালিকায় ফিরুন (শেষ পেজ: ${U.toBnDigits(saved.page)})`
-      : '← তালিকায় ফিরুন';
 
     const listHtml = xs.length
       ? xs.map((x, k) => `<div class="issue">
@@ -274,7 +305,7 @@
       : '';
 
     body.innerHTML = `<div class="kn-card">
-      <button class="kn-back" id="kn-v2-back">${backLbl}</button>
+      <button class="kn-back" id="kn-v2-back">${getBackLabel()}</button>
       <h3>${U.esc(res.applicant_name)}</h3>
       <div class="muted">${U.esc(res.applicant_name_en)}${res.applicant_name_en ? ' · ' : ''}আইডি ${U.bnText(res.application_id || '—')}${res.area ? ' · ' + U.esc(res.area) : ''}</div>
       <div class="verdict ${xs.length ? 'bad' : 'ok'}">${xs.length ? `${U.bnText(xs.length)}টি সমস্যা পাওয়া গেছে` : 'কোনো সমস্যা নেই'}</div>
@@ -321,14 +352,20 @@
     cb();
   }
 
-  async function runForPreview(id, force = false) {
-    if (!force && id === lastPreviewId && lastResult) return;
+  async function runForPreview(id) {
     const seq = ++runSeq;
     lastPreviewId = id;
     lastResult = null;
     setMin(false);
+
     const body = rootEl.querySelector('#kn-v2-body');
-    body.innerHTML = '<div class="kn-card"><div class="kn-msg">আবেদনের তথ্য যাচাই হচ্ছে…</div></div>';
+    body.innerHTML = `<div class="kn-card">
+      <button class="kn-back" id="kn-v2-back">${getBackLabel()}</button>
+      <div class="kn-msg">আবেদনের তথ্য যাচাই হচ্ছে…</div>
+    </div>`;
+    const bkLoading = body.querySelector('#kn-v2-back');
+    if (bkLoading) bkLoading.onclick = returnToList;
+
     try {
       const rec = await D.fetchApplication(id);
       if (seq !== runSeq || getPreviewId() !== id) return;
@@ -337,10 +374,13 @@
     } catch (err) {
       if (seq !== runSeq || getPreviewId() !== id) return;
       body.innerHTML = `<div class="kn-card">
-        <button class="kn-back" id="kn-v2-back">← তালিকায় ফিরুন</button>
+        <button class="kn-run" id="kn-v2-run">🛡️ আবার খানা নিরীক্ষা করুন</button>
         <div class="kn-err">যাচাই করা যায়নি: ${U.esc(err && err.message ? err.message : err)}</div>
+        <button class="kn-back sub" id="kn-v2-back">${getBackLabel()}</button>
       </div>`;
+      const runBtn = body.querySelector('#kn-v2-run');
       const bk = body.querySelector('#kn-v2-back');
+      if (runBtn) runBtn.onclick = () => runForPreview(id);
       if (bk) bk.onclick = returnToList;
     }
   }
@@ -349,13 +389,19 @@
     if (!rootEl || returning) return;
     const pid = getPreviewId();
     if (pid) {
-      if (pid !== lastPreviewId) runForPreview(pid, false);
+      if (pid !== lastPreviewId) {
+        runSeq++;
+        lastPreviewId = pid;
+        lastResult = null;
+        renderReadyForPreview(pid);
+      }
     } else {
       saveListContext();
       if (lastPreviewId !== null) {
         runSeq++;
         lastPreviewId = null;
         lastResult = null;
+        renderIdle();
         setMin(true);
       }
     }
@@ -374,7 +420,7 @@
         <button class="kn-hbtn" id="kn-v2-ref" title="আবার যাচাই করুন">↻</button>
         <button class="kn-hbtn" id="kn-v2-min">−</button>
       </div>
-      <div class="kn-body" id="kn-v2-body"><div class="kn-card"><div class="kn-msg">প্রিভিউ পেইজ খুললে স্বয়ংক্রিয় যাচাই চলবে।</div></div></div>
+      <div class="kn-body" id="kn-v2-body"></div>
       <div class="kn-ver" id="kn-v2-ver">
         <span>UI: <b>${UI_VERSION}</b> · Data: <span class="${dv.ok ? 'ok' : 'warn'}">${U.esc(dv.label)}</span></span>
         <span>লোড: ${loadedAt}</span>
@@ -385,7 +431,7 @@
     rootEl.querySelector('#kn-v2-min').onclick = () => setMin(!minimized);
     rootEl.querySelector('#kn-v2-ref').onclick = () => {
       const pid = getPreviewId();
-      if (pid) runForPreview(pid, true);
+      if (pid) runForPreview(pid);
     };
   }
 
@@ -394,8 +440,14 @@
     init() {
       buildShell();
       const pid = getPreviewId();
-      if (pid) runForPreview(pid, true);
-      else { saveListContext(); setMin(true); }
+      if (pid) {
+        lastPreviewId = pid;
+        renderReadyForPreview(pid);
+      } else {
+        saveListContext();
+        renderIdle();
+        setMin(true);
+      }
       pollTimer = setInterval(tick, 450);
     }
   };
