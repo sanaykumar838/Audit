@@ -4,20 +4,26 @@
   const D = KN.data;
   const R = KN.rules;
 
-  const UI_VERSION = 'v2.2';
+  const UI_VERSION = 'v2.3';
   const STYLE_ID = 'kn-v2-style';
   const ROOT_ID = 'kn-v2-root';
   const LIST_KEY = 'kn_v2_last_list';
+  const LAST_VIEW_KEY = 'kn_v2_last_viewed';
 
   let rootEl = null;
   let pollTimer = null;
   let lastPreviewId = null;
   let minimized = false;
   let returning = false;
+  let jumping = false;
   let cameFromList = false;
+  let currentListPage = 1;
+  let returnPage = 1;
+  let jumpNotice = '';
   let runSeq = 0;
   let lastResult = null;
   let dragState = null;
+  const pageItemMap = new Map();
 
   const loadedAt = (() => {
     const now = new Date();
@@ -37,11 +43,16 @@
 #${ROOT_ID}{position:fixed;top:12px;right:12px;width:min(440px,calc(100vw - 24px));max-height:calc(100vh - 24px);z-index:2147483640;font-family:"Kalpurush","Noto Sans Bengali","Nirmala UI",system-ui,sans-serif;color:#111827;font-size:15px;line-height:1.5;display:flex;flex-direction:column;background:#ffffff;border:2px solid #1f4e79;border-radius:12px;box-shadow:0 12px 34px rgba(16,24,40,.28);overflow:hidden}
 #${ROOT_ID}.min{width:auto;max-height:none;border-radius:99px}
 #${ROOT_ID} *{box-sizing:border-box}
-#${ROOT_ID} .kn-hd{background:#1f4e79;color:#fff;padding:8px 12px;display:flex;align-items:center;gap:8px;cursor:move;user-select:none;touch-action:none}
-#${ROOT_ID}.min .kn-hd{padding:7px 14px}
-#${ROOT_ID} .kn-title{font-weight:700;font-size:16px;flex:1;white-space:nowrap}
-#${ROOT_ID} .kn-hbtn{background:rgba(255,255,255,.18);color:#fff;border:1px solid rgba(255,255,255,.35);border-radius:6px;padding:3px 9px;font-size:14px;cursor:pointer;font-family:inherit;font-weight:700}
+#${ROOT_ID} .kn-hd{background:#1f4e79;color:#fff;padding:8px 12px;display:flex;align-items:center;gap:6px;cursor:move;user-select:none;touch-action:none}
+#${ROOT_ID}.min .kn-hd{padding:7px 12px}
+#${ROOT_ID} .kn-title{font-weight:700;font-size:15px;flex:1;white-space:nowrap}
+#${ROOT_ID} .kn-hbtn{background:rgba(255,255,255,.18);color:#fff;border:1px solid rgba(255,255,255,.35);border-radius:6px;padding:3px 9px;font-size:13px;cursor:pointer;font-family:inherit;font-weight:700;white-space:nowrap}
 #${ROOT_ID} .kn-hbtn:hover{background:rgba(255,255,255,.3)}
+#${ROOT_ID} .kn-hjump{background:#f59e0b;color:#111827;border:0;border-radius:99px;padding:4px 10px;font-size:13px;cursor:pointer;font-family:inherit;font-weight:700;white-space:nowrap}
+#${ROOT_ID} .kn-hjump:hover{background:#d97706;color:#fff}
+#${ROOT_ID} .kn-hjump:disabled{opacity:.7;cursor:wait}
+#${ROOT_ID} .kn-hide{display:none!important}
+#${ROOT_ID}.min #kn-v2-ref{display:none}
 #${ROOT_ID} .kn-body{padding:12px;overflow:auto;flex:1;background:#eef2f6}
 #${ROOT_ID}.min .kn-body,#${ROOT_ID}.min .kn-ver{display:none}
 #${ROOT_ID} .kn-ver{background:#e2e8f0;color:#334155;font-size:12px;padding:4px 10px;border-top:1px solid #cbd5e1;display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap}
@@ -51,6 +62,12 @@
 #${ROOT_ID} .kn-run{width:100%;background:#1f4e79;color:#fff;border:0;border-radius:9px;padding:12px 14px;font-size:16px;font-weight:700;cursor:pointer;margin-bottom:8px;font-family:inherit;box-shadow:0 4px 10px rgba(31,78,121,.22)}
 #${ROOT_ID} .kn-run:hover{background:#163a5c}
 #${ROOT_ID} .kn-run:disabled{opacity:.65;cursor:wait}
+#${ROOT_ID} .kn-jump-big{width:100%;background:#d97706;color:#fff;border:0;border-radius:9px;padding:10px 12px;font-size:15px;font-weight:700;cursor:pointer;margin-bottom:8px;font-family:inherit}
+#${ROOT_ID} .kn-jump-big:hover{background:#b45309}
+#${ROOT_ID} .kn-jump-big:disabled{opacity:.65;cursor:wait}
+#${ROOT_ID} .kn-last-box{background:#fffbeb;border:1.5px solid #f59e0b;border-radius:8px;padding:8px 10px;font-size:13px;color:#78350f;margin-bottom:8px}
+#${ROOT_ID} .kn-last-box b{color:#111827}
+#${ROOT_ID} .kn-notice{background:#fef2f2;border:1px solid #fca5a5;color:#991b1b;border-radius:8px;padding:7px 9px;font-size:13px;margin-bottom:8px}
 #${ROOT_ID} .kn-hint{text-align:center;color:#475569;font-size:13px;margin:2px 0 10px}
 #${ROOT_ID} .kn-back{width:100%;background:#1f7a5c;color:#fff;border:0;border-radius:8px;padding:8px 12px;font-size:15px;font-weight:700;cursor:pointer;margin-bottom:10px;font-family:inherit}
 #${ROOT_ID} .kn-back:hover{background:#165e46}
@@ -102,8 +119,10 @@
 #${ROOT_ID} .thumbs{display:flex;gap:8px;flex-wrap:wrap;margin:8px 0 2px}
 #${ROOT_ID} .thumbs figure{margin:0;font-size:12px;color:#374151;text-align:center;max-width:120px}
 #${ROOT_ID} .thumbs img{height:82px;max-width:116px;object-fit:cover;border:1px solid #c9d2dd;border-radius:6px;display:block;margin:0 auto 2px;background:#fff}
-#${ROOT_ID} .kn-msg{text-align:center;padding:18px 8px;color:#374151;font-size:15px}
+#${ROOT_ID} .kn-msg{text-align:center;padding:16px 8px;color:#374151;font-size:15px}
 #${ROOT_ID} .kn-err{color:#b42318;font-weight:700;text-align:center;padding:12px}
+.v-data-table tbody tr.kn-last-row{background:#fef3c7!important;box-shadow:inset 5px 0 0 #d97706!important;transition:background .25s ease}
+.v-data-table tbody tr.kn-last-row:hover{background:#fde68a!important}
 `;
 
   function injectStyle() {
@@ -124,27 +143,296 @@
     return null;
   }
 
-  function saveListContext() {
-    if (returning) return;
-    if (!location.pathname.includes('/online-application-family-card/applied')) return;
-    cameFromList = true;
-    const root = D.getVueRoot();
-    const listVm = findListComponent(root);
-    const fullPath = root?.$route?.fullPath || (location.pathname + location.search);
-    const page = listVm?.options?.page || 1;
-    try {
-      sessionStorage.setItem(LIST_KEY, JSON.stringify({ fullPath, page, ts: Date.now() }));
-    } catch (e) {}
+  function findChildByName(vm, names, d = 0) {
+    if (!vm || d > 10) return null;
+    const n = String(vm.$options?.name || '').toLowerCase();
+    if (names.includes(n)) return vm;
+    for (const c of vm.$children || []) {
+      const hit = findChildByName(c, names, d + 1);
+      if (hit) return hit;
+    }
+    return null;
+  }
+
+  function isOnListPage() {
+    return location.pathname.includes('/online-application-family-card/applied');
+  }
+
+  function getPreviewId() {
+    const m = location.pathname.match(/\/online-application-family-card\/preview\/(\d+)/);
+    return m ? m[1] : null;
   }
 
   function getSavedList() {
     try { return JSON.parse(sessionStorage.getItem(LIST_KEY) || 'null'); } catch (e) { return null; }
   }
 
+  function saveReturnTarget(page, fullPath) {
+    const p = Number(page) > 0 ? Number(page) : 1;
+    returnPage = p;
+    const prev = getSavedList();
+    const path = fullPath || prev?.fullPath || '/online-application-family-card/applied';
+    try {
+      sessionStorage.setItem(LIST_KEY, JSON.stringify({ fullPath: path, page: p, ts: Date.now() }));
+    } catch (e) {}
+  }
+
+  function getLastViewed() {
+    try { return JSON.parse(sessionStorage.getItem(LAST_VIEW_KEY) || 'null'); } catch (e) { return null; }
+  }
+
+  function saveLastViewed(patch) {
+    const prev = getLastViewed();
+    const same = prev && patch.id && String(prev.id) === String(patch.id);
+    const merged = Object.assign(same ? { ...prev } : {}, patch, { ts: Date.now() });
+    try {
+      sessionStorage.setItem(LAST_VIEW_KEY, JSON.stringify(merged));
+    } catch (e) {}
+    return merged;
+  }
+
+  function getPaginationInfo(root) {
+    const listVm = findListComponent(root);
+    const perPage = Number(listVm?.options?.itemsPerPage) || 10;
+    const pagEl = document.querySelector('.v-data-footer__pagination');
+    let domPage = null;
+    let total = null;
+    let startSerial = 1;
+    if (pagEl) {
+      const txt = U.toAsciiDigits(pagEl.textContent || '');
+      const m = txt.match(/(\d+)\s*[-–]\s*(\d+)(?:\s*(?:of|\/|এর)\s*(\d+))?/i);
+      if (m) {
+        const st = parseInt(m[1], 10);
+        if (st >= 1) {
+          startSerial = st;
+          domPage = Math.floor((st - 1) / perPage) + 1;
+        }
+        if (m[3]) total = parseInt(m[3], 10);
+      }
+    }
+    const vmPage = Number(listVm?.options?.page) || null;
+    return {
+      listVm,
+      perPage,
+      domPage,
+      vmPage,
+      page: domPage || vmPage || 1,
+      startSerial,
+      total
+    };
+  }
+
+  function isTableLoading(listVm) {
+    if (listVm && (listVm.loading === true || listVm.isLoading === true)) return true;
+    if (document.querySelector('.v-data-table--loading, .v-data-table__progress .v-progress-linear--active')) return true;
+    return false;
+  }
+
+  function captureListPageItems(root, startSerial) {
+    const isItemArr = (arr) =>
+      Array.isArray(arr) &&
+      arr.length > 0 &&
+      arr[0] &&
+      typeof arr[0] === 'object' &&
+      arr[0].id != null &&
+      ('application_id' in arr[0] || 'name_bn' in arr[0] || 'name_en' in arr[0]);
+
+    let raw = null;
+    const listVm = findListComponent(root);
+    if (listVm) {
+      const dataObj = listVm.$data || listVm;
+      for (const key of Object.keys(dataObj)) {
+        if (isItemArr(dataObj[key])) { raw = dataObj[key]; break; }
+      }
+    }
+    if (!raw) {
+      const tbl = document.querySelector('.v-data-table');
+      const v = tbl?.__vue__;
+      if (v && isItemArr(v.items)) raw = v.items;
+      else if (v && isItemArr(v.$props?.items)) raw = v.$props.items;
+    }
+    if (!raw) return;
+
+    raw.forEach((it, idx) => {
+      pageItemMap.set(String(it.id), {
+        id: String(it.id),
+        serial: startSerial + idx,
+        app_id: U.toAsciiDigits(it.application_id || '').trim(),
+        name: String(it.name_bn || it.name_en || '').trim()
+      });
+    });
+  }
+
+  function highlightLastViewedRow(scrollIntoView = false) {
+    document.querySelectorAll('.v-data-table tbody tr.kn-last-row').forEach((tr) => {
+      tr.classList.remove('kn-last-row');
+    });
+    if (!isOnListPage()) return false;
+
+    const lv = getLastViewed();
+    if (!lv || (!lv.app_id && !lv.name)) return false;
+
+    const rows = document.querySelectorAll('.v-data-table tbody tr');
+    for (const tr of rows) {
+      const rawTxt = tr.textContent || '';
+      const asciiTxt = U.toAsciiDigits(rawTxt);
+      const hit = lv.app_id
+        ? asciiTxt.includes(lv.app_id)
+        : (lv.name && rawTxt.includes(lv.name));
+      if (hit) {
+        tr.classList.add('kn-last-row');
+        if (scrollIntoView) {
+          try { tr.scrollIntoView({ behavior: 'smooth', block: 'center' }); } catch (e) {}
+        }
+        return true;
+      }
+    }
+    return false;
+  }
+
+  function shouldShowJump() {
+    return isOnListPage() && !getPreviewId() && returnPage > 1 && currentListPage !== returnPage;
+  }
+
+  function updateHeaderJumpButton() {
+    const btn = rootEl?.querySelector('#kn-v2-jump');
+    if (!btn) return;
+    if (shouldShowJump()) {
+      btn.classList.remove('kn-hide');
+      btn.disabled = jumping;
+      btn.textContent = jumping ? 'যাচ্ছি…' : `↪ পেজ ${U.toBnDigits(returnPage)}`;
+    } else {
+      btn.classList.add('kn-hide');
+    }
+  }
+
+  function renderListPanel() {
+    const body = rootEl?.querySelector('#kn-v2-body');
+    if (!body || getPreviewId()) return;
+
+    const lv = getLastViewed();
+    const jumpHtml = shouldShowJump()
+      ? `<button class="kn-jump-big" id="kn-v2-jump-big" ${jumping ? 'disabled' : ''}>${jumping ? 'পেজ লোড হচ্ছে…' : `↪ শেষ পেজে যান (পেজ ${U.toBnDigits(returnPage)})`}</button>`
+      : '';
+
+    let lastHtml = '';
+    if (lv && (lv.name || lv.app_id)) {
+      const badge = lv.issues === 0
+        ? ' · ✅ সমস্যা নেই'
+        : (lv.issues > 0 ? ` · ⚠️ ${U.toBnDigits(lv.issues)}টি সমস্যা` : '');
+      const serialTxt = lv.serial ? `#${U.toBnDigits(lv.serial)} · ` : '';
+      lastHtml = `<div class="kn-last-box">
+        শেষ দেখা: <b>${U.esc(lv.name || '—')}</b><br>
+        ${serialTxt}${lv.app_id ? `আইডি ${U.toBnDigits(lv.app_id)}` : ''}${badge}
+      </div>`;
+    }
+
+    const noticeHtml = jumpNotice ? `<div class="kn-notice">${U.esc(jumpNotice)}</div>` : '';
+
+    body.innerHTML = `<div class="kn-card">
+      ${jumpHtml}
+      ${noticeHtml}
+      ${lastHtml}
+      <div class="kn-msg">প্রিভিউ পেইজ খুললে এখানে <b>খানা নিরীক্ষা</b> বাটন দেখাবে।</div>
+    </div>`;
+
+    const jb = body.querySelector('#kn-v2-jump-big');
+    if (jb) jb.onclick = () => jumpToPage(returnPage);
+  }
+
+  async function jumpToPage(targetPage) {
+    if (jumping || !isOnListPage()) return;
+    let target = Number(targetPage);
+    if (!target || target < 1) return;
+
+    jumping = true;
+    jumpNotice = '';
+    updateHeaderJumpButton();
+    if (!minimized) renderListPanel();
+
+    const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+    try {
+      const root = D.getVueRoot();
+      let info = getPaginationInfo(root);
+
+      // Wait for initial page-1 fetch to settle first
+      const waitInit = Date.now() + 3500;
+      while (Date.now() < waitInit && isTableLoading(info.listVm)) {
+        await sleep(150);
+        info = getPaginationInfo(root);
+      }
+
+      if (info.total && (target - 1) * info.perPage >= info.total) {
+        target = Math.max(1, Math.ceil(info.total / info.perPage));
+        saveReturnTarget(target);
+      }
+
+      if (info.domPage === target) {
+        currentListPage = target;
+        highlightLastViewedRow(true);
+        return;
+      }
+
+      const listVm = info.listVm;
+      const tableEl = document.querySelector('.v-data-table');
+      const tableVm = tableEl?.__vue__ || findChildByName(listVm || root, ['v-data-table', 'vdatatable']);
+      const pagVm = findChildByName(listVm || root, ['v-pagination', 'vpagination']);
+
+      // Method 1: Reactive Vue options update (standard Vuetify 2 server table)
+      if (listVm && listVm.options && typeof listVm.options === 'object') {
+        listVm.options = Object.assign({}, listVm.options, { page: target });
+      } else if (tableVm && tableVm.options && typeof tableVm.options === 'object') {
+        tableVm.$emit('update:options', Object.assign({}, tableVm.options, { page: target }));
+      } else if (pagVm) {
+        pagVm.$emit('input', target);
+      }
+
+      await sleep(450);
+      info = getPaginationInfo(root);
+
+      // Method 2: Emit Vuetify table/pagination events if Method 1 did not start loading
+      if (!isTableLoading(listVm) && info.domPage !== target) {
+        if (tableVm) {
+          const opts = Object.assign({}, listVm?.options || tableVm.options || {}, { page: target });
+          tableVm.$emit('update:options', opts);
+          tableVm.$emit('update:page', target);
+        }
+        if (pagVm) pagVm.$emit('input', target);
+        await sleep(450);
+      }
+
+      // Wait for fetch to finish and verify footer pagination
+      const deadline = Date.now() + 6000;
+      while (Date.now() < deadline) {
+        info = getPaginationInfo(root);
+        if (!isTableLoading(listVm) && info.domPage === target) break;
+        await sleep(180);
+      }
+
+      info = getPaginationInfo(root);
+      currentListPage = info.page;
+
+      if (info.domPage === target) {
+        captureListPageItems(root, info.startSerial);
+        highlightLastViewedRow(true);
+      } else {
+        jumpNotice = `পেজ ${U.toBnDigits(target)}-এ স্বয়ংক্রিয়ভাবে যাওয়া যায়নি — নিচের তীর (>) চেপে যান।`;
+        setMin(false);
+      }
+    } catch (e) {
+      jumpNotice = 'পেজ বদলানো যায়নি — টেবিলের নিচের তীর (>) চেপে যান।';
+      setMin(false);
+    } finally {
+      jumping = false;
+      updateHeaderJumpButton();
+      if (!getPreviewId()) renderListPanel();
+    }
+  }
+
   function getBackLabel() {
-    const saved = getSavedList();
-    return (saved && saved.page > 1)
-      ? `← তালিকায় ফিরুন (শেষ পেজ: ${U.toBnDigits(saved.page)})`
+    return returnPage > 1
+      ? `← তালিকায় ফিরুন (শেষ পেজ: ${U.toBnDigits(returnPage)})`
       : '← তালিকায় ফিরুন';
   }
 
@@ -187,11 +475,6 @@
     location.href = fallbackPath;
   }
 
-  function getPreviewId() {
-    const m = location.pathname.match(/\/online-application-family-card\/preview\/(\d+)/);
-    return m ? m[1] : null;
-  }
-
   function setMin(v) {
     minimized = v;
     if (!rootEl) return;
@@ -231,14 +514,9 @@
     };
   }
 
-  function renderIdle() {
-    const body = rootEl?.querySelector('#kn-v2-body');
-    if (!body) return;
-    body.innerHTML = '<div class="kn-card"><div class="kn-msg">প্রিভিউ পেইজ খুললে এখানে <b>খানা নিরীক্ষা</b> বাটন দেখাবে।</div></div>';
-  }
-
   function renderReadyForPreview(id) {
     setMin(false);
+    updateHeaderJumpButton();
     const body = rootEl?.querySelector('#kn-v2-body');
     if (!body) return;
 
@@ -288,11 +566,17 @@
     return items.length ? `<div class="thumbs">${items.join('')}</div>` : '';
   }
 
-  function renderResult(res) {
+  function renderResult(res, id) {
     lastResult = res;
-    const body = rootEl.querySelector('#kn-v2-body');
     const xs = res.action_plan || [];
+    saveLastViewed({
+      id: String(id || lastPreviewId || ''),
+      app_id: U.toAsciiDigits(res.application_id || '').trim(),
+      name: res.applicant_name || '',
+      issues: xs.length
+    });
 
+    const body = rootEl.querySelector('#kn-v2-body');
     const listHtml = xs.length
       ? xs.map((x, k) => `<div class="issue">
           <div class="p"><span class="lab">সমস্যা ${U.bnText(k + 1)}:</span> ${U.t(x.problem)}</div>
@@ -370,7 +654,7 @@
       const rec = await D.fetchApplication(id);
       if (seq !== runSeq || getPreviewId() !== id) return;
       const res = R.runAudit(rec);
-      renderResult(res);
+      renderResult(res, id);
     } catch (err) {
       if (seq !== runSeq || getPreviewId() !== id) return;
       body.innerHTML = `<div class="kn-card">
@@ -385,24 +669,49 @@
     }
   }
 
+  function handleListState() {
+    if (!isOnListPage() || jumping) return;
+    cameFromList = true;
+    const root = D.getVueRoot();
+    const info = getPaginationInfo(root);
+    const pageChanged = info.page !== currentListPage;
+    currentListPage = info.page;
+    if (info.domPage) captureListPageItems(root, info.startSerial);
+    highlightLastViewedRow(false);
+    updateHeaderJumpButton();
+    if (pageChanged && !minimized) renderListPanel();
+  }
+
   function tick() {
     if (!rootEl || returning) return;
     const pid = getPreviewId();
     if (pid) {
       if (pid !== lastPreviewId) {
         runSeq++;
+        jumpNotice = '';
+        if (cameFromList) {
+          const root = D.getVueRoot();
+          saveReturnTarget(currentListPage, root?.$route?.fullPath);
+        }
+        const fromTable = pageItemMap.get(String(pid));
+        if (fromTable) {
+          saveLastViewed(fromTable);
+        } else {
+          saveLastViewed({ id: String(pid) });
+        }
         lastPreviewId = pid;
         lastResult = null;
         renderReadyForPreview(pid);
       }
     } else {
-      saveListContext();
+      handleListState();
       if (lastPreviewId !== null) {
         runSeq++;
         lastPreviewId = null;
         lastResult = null;
-        renderIdle();
+        renderListPanel();
         setMin(true);
+        updateHeaderJumpButton();
       }
     }
   }
@@ -417,6 +726,7 @@
     rootEl.innerHTML = `
       <div class="kn-hd" id="kn-v2-drag">
         <span class="kn-title">🛡️ খানা নিরীক্ষা ${UI_VERSION}</span>
+        <button class="kn-hjump kn-hide" id="kn-v2-jump"></button>
         <button class="kn-hbtn" id="kn-v2-ref" title="আবার যাচাই করুন">↻</button>
         <button class="kn-hbtn" id="kn-v2-min">−</button>
       </div>
@@ -428,7 +738,11 @@
     `;
     document.body.appendChild(rootEl);
     bindDragOnce(rootEl.querySelector('#kn-v2-drag'));
-    rootEl.querySelector('#kn-v2-min').onclick = () => setMin(!minimized);
+    rootEl.querySelector('#kn-v2-jump').onclick = () => jumpToPage(returnPage);
+    rootEl.querySelector('#kn-v2-min').onclick = () => {
+      setMin(!minimized);
+      if (!minimized && !getPreviewId()) renderListPanel();
+    };
     rootEl.querySelector('#kn-v2-ref').onclick = () => {
       const pid = getPreviewId();
       if (pid) runForPreview(pid);
@@ -438,15 +752,18 @@
   KN.version = UI_VERSION;
   KN.ui = {
     init() {
+      const saved = getSavedList();
+      if (saved && Number(saved.page) > 1) returnPage = Number(saved.page);
       buildShell();
       const pid = getPreviewId();
       if (pid) {
         lastPreviewId = pid;
         renderReadyForPreview(pid);
       } else {
-        saveListContext();
-        renderIdle();
+        handleListState();
+        renderListPanel();
         setMin(true);
+        updateHeaderJumpButton();
       }
       pollTimer = setInterval(tick, 450);
     }
@@ -456,6 +773,9 @@
     runSeq++;
     if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }
     if (KN._cleanupDrag) { KN._cleanupDrag(); KN._cleanupDrag = null; }
+    document.querySelectorAll('.v-data-table tbody tr.kn-last-row').forEach((tr) => {
+      tr.classList.remove('kn-last-row');
+    });
     const el = document.getElementById(ROOT_ID);
     if (el) el.remove();
     const st = document.getElementById(STYLE_ID);
