@@ -4,7 +4,7 @@
   const D = KN.data;
   const R = KN.rules;
 
-  const UI_VERSION = 'v2.4';
+  const UI_VERSION = 'v2.5';
   const STYLE_ID = 'kn-v2-style';
   const ROOT_ID = 'kn-v2-root';
   const LIST_KEY = 'kn_v2_last_list';
@@ -400,6 +400,7 @@
   function getListRenderSig(lv) {
     const rowsSig = currentPageRows.map((r) => `${r.serial}:${r.id || r.rowIndex}`).join(',');
     return [
+      isOnListPage() ? 1 : 0,
       currentListPage,
       returnPage,
       shouldShowJump() ? 1 : 0,
@@ -463,7 +464,11 @@
     }
 
     const noticeHtml = jumpNotice ? `<div class="kn-notice">${U.esc(jumpNotice)}</div>` : '';
-    const idleMsg = qpHtml ? '' : '<div class="kn-msg">প্রিভিউ পেইজ খুললে এখানে <b>খানা নিরীক্ষা</b> বাটন দেখাবে।</div>';
+    const idleMsg = qpHtml
+      ? ''
+      : (isOnListPage()
+          ? '<div class="kn-msg">তালিকার নম্বর লোড হচ্ছে…</div>'
+          : '<div class="kn-msg">প্রিভিউ পেইজ খুললে এখানে <b>খানা নিরীক্ষা</b> বাটন দেখাবে।</div>');
 
     body.innerHTML = `<div class="kn-card">
       ${jumpHtml}
@@ -493,6 +498,7 @@
 
     jumping = true;
     jumpNotice = '';
+    currentPageRows = [];
     lastListRenderSig = '';
     updateHeaderJumpButton();
     if (!minimized) renderListPanel(true);
@@ -587,18 +593,31 @@
     runSeq++;
     lastPreviewId = null;
     lastResult = null;
+    currentPageRows = [];
     lastListRenderSig = '';
 
     const bk = rootEl?.querySelector('#kn-v2-back');
     if (bk) bk.disabled = true;
-    setMin(true);
+    setMin(false);
+    const body = rootEl?.querySelector('#kn-v2-body');
+    if (body) {
+      body.innerHTML = '<div class="kn-card"><div class="kn-msg">তালিকায় ফেরা হচ্ছে…</div></div>';
+    }
 
     const saved = getSavedList();
     const root = D.getVueRoot();
     const fallbackPath = saved?.fullPath || '/online-application-family-card/applied';
 
     const finish = () => {
-      setTimeout(() => { returning = false; }, 900);
+      setTimeout(() => {
+        returning = false;
+        if (!getPreviewId()) {
+          setMin(!isOnListPage());
+          handleListState();
+          renderListPanel(true);
+          updateHeaderJumpButton();
+        }
+      }, 550);
     };
 
     if (cameFromList && window.history.length > 1) {
@@ -836,6 +855,7 @@
       if (pid !== lastPreviewId) {
         runSeq++;
         jumpNotice = '';
+        currentPageRows = [];
         lastListRenderSig = '';
         if (cameFromList) {
           const root = D.getVueRoot();
@@ -851,17 +871,18 @@
         lastResult = null;
         renderReadyForPreview(pid);
       }
+    } else if (lastPreviewId !== null) {
+      runSeq++;
+      lastPreviewId = null;
+      lastResult = null;
+      currentPageRows = [];
+      lastListRenderSig = '';
+      setMin(!isOnListPage());
+      handleListState();
+      renderListPanel(true);
+      updateHeaderJumpButton();
     } else {
       handleListState();
-      if (lastPreviewId !== null) {
-        runSeq++;
-        lastPreviewId = null;
-        lastResult = null;
-        lastListRenderSig = '';
-        renderListPanel(true);
-        setMin(true);
-        updateHeaderJumpButton();
-      }
     }
   }
 
@@ -909,9 +930,9 @@
         lastPreviewId = pid;
         renderReadyForPreview(pid);
       } else {
+        setMin(!isOnListPage());
         handleListState();
         renderListPanel(true);
-        setMin(true);
         updateHeaderJumpButton();
       }
       pollTimer = setInterval(tick, 450);
