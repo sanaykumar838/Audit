@@ -4,7 +4,7 @@
   const D = KN.data;
   const R = KN.rules;
 
-  const UI_VERSION = 'v2.3';
+  const UI_VERSION = 'v2.4';
   const STYLE_ID = 'kn-v2-style';
   const ROOT_ID = 'kn-v2-root';
   const LIST_KEY = 'kn_v2_last_list';
@@ -23,6 +23,8 @@
   let runSeq = 0;
   let lastResult = null;
   let dragState = null;
+  let currentPageRows = [];
+  let lastListRenderSig = '';
   const pageItemMap = new Map();
 
   const loadedAt = (() => {
@@ -65,6 +67,13 @@
 #${ROOT_ID} .kn-jump-big{width:100%;background:#d97706;color:#fff;border:0;border-radius:9px;padding:10px 12px;font-size:15px;font-weight:700;cursor:pointer;margin-bottom:8px;font-family:inherit}
 #${ROOT_ID} .kn-jump-big:hover{background:#b45309}
 #${ROOT_ID} .kn-jump-big:disabled{opacity:.65;cursor:wait}
+#${ROOT_ID} .kn-qp{margin:0 0 10px}
+#${ROOT_ID} .kn-qp-hd{font-size:13px;font-weight:700;color:#1f4e79;margin:0 0 6px;display:flex;justify-content:space-between;align-items:center}
+#${ROOT_ID} .kn-qp-grid{display:grid;grid-template-columns:repeat(5,1fr);gap:6px}
+#${ROOT_ID} .kn-qp-btn{background:#f1f5f9;color:#0f172a;border:1.5px solid #cbd5e1;border-radius:8px;padding:8px 4px;font-size:14px;font-weight:700;cursor:pointer;font-family:inherit;text-align:center;line-height:1.1}
+#${ROOT_ID} .kn-qp-btn:hover{background:#dbeafe;border-color:#1f4e79;color:#1f4e79}
+#${ROOT_ID} .kn-qp-btn:active{transform:scale(.96)}
+#${ROOT_ID} .kn-qp-btn.last{background:#fef3c7;border-color:#d97706;color:#78350f}
 #${ROOT_ID} .kn-last-box{background:#fffbeb;border:1.5px solid #f59e0b;border-radius:8px;padding:8px 10px;font-size:13px;color:#78350f;margin-bottom:8px}
 #${ROOT_ID} .kn-last-box b{color:#111827}
 #${ROOT_ID} .kn-notice{background:#fef2f2;border:1px solid #fca5a5;color:#991b1b;border-radius:8px;padding:7px 9px;font-size:13px;margin-bottom:8px}
@@ -119,7 +128,7 @@
 #${ROOT_ID} .thumbs{display:flex;gap:8px;flex-wrap:wrap;margin:8px 0 2px}
 #${ROOT_ID} .thumbs figure{margin:0;font-size:12px;color:#374151;text-align:center;max-width:120px}
 #${ROOT_ID} .thumbs img{height:82px;max-width:116px;object-fit:cover;border:1px solid #c9d2dd;border-radius:6px;display:block;margin:0 auto 2px;background:#fff}
-#${ROOT_ID} .kn-msg{text-align:center;padding:16px 8px;color:#374151;font-size:15px}
+#${ROOT_ID} .kn-msg{text-align:center;padding:12px 8px;color:#374151;font-size:14px}
 #${ROOT_ID} .kn-err{color:#b42318;font-weight:700;text-align:center;padding:12px}
 .v-data-table tbody tr.kn-last-row{background:#fef3c7!important;box-shadow:inset 5px 0 0 #d97706!important;transition:background .25s ease}
 .v-data-table tbody tr.kn-last-row:hover{background:#fde68a!important}
@@ -228,6 +237,16 @@
     return false;
   }
 
+  function getVisibleDataRows() {
+    const rows = [...document.querySelectorAll('.v-data-table tbody tr')];
+    return rows.filter((tr) => {
+      if (tr.classList.contains('v-data-table__empty-wrapper')) return false;
+      if (tr.querySelector('.v-data-table__empty-wrapper')) return false;
+      if (tr.querySelectorAll('td').length < 2) return false;
+      return true;
+    });
+  }
+
   function captureListPageItems(root, startSerial) {
     const isItemArr = (arr) =>
       Array.isArray(arr) &&
@@ -251,16 +270,88 @@
       if (v && isItemArr(v.items)) raw = v.items;
       else if (v && isItemArr(v.$props?.items)) raw = v.$props.items;
     }
-    if (!raw) return;
 
-    raw.forEach((it, idx) => {
-      pageItemMap.set(String(it.id), {
-        id: String(it.id),
-        serial: startSerial + idx,
-        app_id: U.toAsciiDigits(it.application_id || '').trim(),
-        name: String(it.name_bn || it.name_en || '').trim()
+    const domRows = getVisibleDataRows();
+    const list = [];
+
+    if (raw && raw.length) {
+      raw.forEach((it, idx) => {
+        const entry = {
+          rowIndex: idx,
+          id: String(it.id),
+          serial: startSerial + idx,
+          app_id: U.toAsciiDigits(it.application_id || '').trim(),
+          name: String(it.name_bn || it.name_en || '').trim()
+        };
+        pageItemMap.set(entry.id, entry);
+        list.push(entry);
       });
-    });
+    } else if (domRows.length) {
+      domRows.forEach((_, idx) => {
+        list.push({
+          rowIndex: idx,
+          id: '',
+          serial: startSerial + idx,
+          app_id: '',
+          name: ''
+        });
+      });
+    }
+
+    currentPageRows = list;
+  }
+
+  function findRowPreviewBtn(tr) {
+    if (!tr) return null;
+    const candidates = [...tr.querySelectorAll('button, a')];
+    return (
+      candidates.find((el) => /প্রিভিউ|preview/i.test(el.textContent || '')) ||
+      candidates.find((el) => el.querySelector('.mdi-eye, .fa-eye')) ||
+      candidates.find((el) => (el.getAttribute('href') || '').includes('/preview/')) ||
+      candidates[candidates.length - 1] ||
+      null
+    );
+  }
+
+  function openRowPreview(item) {
+    if (!item || jumping || returning || !isOnListPage()) return;
+    const root = D.getVueRoot();
+    const info = getPaginationInfo(root);
+    if (isTableLoading(info.listVm)) return;
+
+    saveReturnTarget(currentListPage, root?.$route?.fullPath);
+    if (item.id || item.app_id || item.name) {
+      saveLastViewed({
+        id: item.id || '',
+        serial: item.serial,
+        app_id: item.app_id || '',
+        name: item.name || ''
+      });
+    }
+
+    const domRows = getVisibleDataRows();
+    let tr = null;
+    if (item.app_id) {
+      tr = domRows.find((r) => U.toAsciiDigits(r.textContent || '').includes(item.app_id)) || null;
+    }
+    if (!tr && item.rowIndex >= 0 && item.rowIndex < domRows.length) {
+      tr = domRows[item.rowIndex];
+    }
+
+    const btn = findRowPreviewBtn(tr);
+    if (btn) {
+      btn.click();
+      return;
+    }
+
+    if (item.id) {
+      const target = `/online-application-family-card/preview/${item.id}`;
+      if (root?.$router && typeof root.$router.push === 'function') {
+        Promise.resolve(root.$router.push(target)).catch(() => { location.href = target; });
+      } else {
+        location.href = target;
+      }
+    }
   }
 
   function highlightLastViewedRow(scrollIntoView = false) {
@@ -306,14 +397,58 @@
     }
   }
 
-  function renderListPanel() {
+  function getListRenderSig(lv) {
+    const rowsSig = currentPageRows.map((r) => `${r.serial}:${r.id || r.rowIndex}`).join(',');
+    return [
+      currentListPage,
+      returnPage,
+      shouldShowJump() ? 1 : 0,
+      jumping ? 1 : 0,
+      jumpNotice,
+      rowsSig,
+      lv?.id || '',
+      lv?.app_id || '',
+      lv?.serial || '',
+      lv?.issues ?? ''
+    ].join('|');
+  }
+
+  function renderListPanel(force = false) {
     const body = rootEl?.querySelector('#kn-v2-body');
     if (!body || getPreviewId()) return;
 
     const lv = getLastViewed();
+    const sig = getListRenderSig(lv);
+    if (!force && sig === lastListRenderSig) return;
+    lastListRenderSig = sig;
+
     const jumpHtml = shouldShowJump()
       ? `<button class="kn-jump-big" id="kn-v2-jump-big" ${jumping ? 'disabled' : ''}>${jumping ? 'পেজ লোড হচ্ছে…' : `↪ শেষ পেজে যান (পেজ ${U.toBnDigits(returnPage)})`}</button>`
       : '';
+
+    let qpHtml = '';
+    if (isOnListPage() && currentPageRows.length) {
+      const firstS = U.toBnDigits(currentPageRows[0].serial);
+      const lastS = U.toBnDigits(currentPageRows[currentPageRows.length - 1].serial);
+      const btns = currentPageRows.map((item, idx) => {
+        const isLast = !!(
+          lv && (
+            (lv.id && item.id && String(lv.id) === String(item.id)) ||
+            (lv.app_id && item.app_id && lv.app_id === item.app_id)
+          )
+        );
+        const title = item.name ? `${U.toBnDigits(item.serial)}. ${item.name}` : `প্রিভিউ ${U.toBnDigits(item.serial)}`;
+        return `<button class="kn-qp-btn${isLast ? ' last' : ''}" data-kn-idx="${idx}" title="${U.esc(title)}">${U.toBnDigits(item.serial)}</button>`;
+      }).join('');
+
+      qpHtml = `<div class="kn-qp">
+        <div class="kn-qp-hd">
+          <span>প্রিভিউ খুলুন (পেজ ${U.toBnDigits(currentListPage)})</span>
+          <span>${firstS}–${lastS}</span>
+        </div>
+        <div class="kn-qp-grid">${btns}</div>
+      </div>`;
+    }
 
     let lastHtml = '';
     if (lv && (lv.name || lv.app_id)) {
@@ -328,16 +463,27 @@
     }
 
     const noticeHtml = jumpNotice ? `<div class="kn-notice">${U.esc(jumpNotice)}</div>` : '';
+    const idleMsg = qpHtml ? '' : '<div class="kn-msg">প্রিভিউ পেইজ খুললে এখানে <b>খানা নিরীক্ষা</b> বাটন দেখাবে।</div>';
 
     body.innerHTML = `<div class="kn-card">
       ${jumpHtml}
       ${noticeHtml}
+      ${qpHtml}
       ${lastHtml}
-      <div class="kn-msg">প্রিভিউ পেইজ খুললে এখানে <b>খানা নিরীক্ষা</b> বাটন দেখাবে।</div>
+      ${idleMsg}
     </div>`;
 
     const jb = body.querySelector('#kn-v2-jump-big');
     if (jb) jb.onclick = () => jumpToPage(returnPage);
+
+    body.querySelectorAll('.kn-qp-btn').forEach((btn) => {
+      btn.onclick = () => {
+        const idx = parseInt(btn.getAttribute('data-kn-idx'), 10);
+        if (!Number.isNaN(idx) && currentPageRows[idx]) {
+          openRowPreview(currentPageRows[idx]);
+        }
+      };
+    });
   }
 
   async function jumpToPage(targetPage) {
@@ -347,8 +493,9 @@
 
     jumping = true;
     jumpNotice = '';
+    lastListRenderSig = '';
     updateHeaderJumpButton();
-    if (!minimized) renderListPanel();
+    if (!minimized) renderListPanel(true);
 
     const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -356,7 +503,6 @@
       const root = D.getVueRoot();
       let info = getPaginationInfo(root);
 
-      // Wait for initial page-1 fetch to settle first
       const waitInit = Date.now() + 3500;
       while (Date.now() < waitInit && isTableLoading(info.listVm)) {
         await sleep(150);
@@ -370,6 +516,7 @@
 
       if (info.domPage === target) {
         currentListPage = target;
+        captureListPageItems(root, info.startSerial);
         highlightLastViewedRow(true);
         return;
       }
@@ -379,7 +526,6 @@
       const tableVm = tableEl?.__vue__ || findChildByName(listVm || root, ['v-data-table', 'vdatatable']);
       const pagVm = findChildByName(listVm || root, ['v-pagination', 'vpagination']);
 
-      // Method 1: Reactive Vue options update (standard Vuetify 2 server table)
       if (listVm && listVm.options && typeof listVm.options === 'object') {
         listVm.options = Object.assign({}, listVm.options, { page: target });
       } else if (tableVm && tableVm.options && typeof tableVm.options === 'object') {
@@ -391,7 +537,6 @@
       await sleep(450);
       info = getPaginationInfo(root);
 
-      // Method 2: Emit Vuetify table/pagination events if Method 1 did not start loading
       if (!isTableLoading(listVm) && info.domPage !== target) {
         if (tableVm) {
           const opts = Object.assign({}, listVm?.options || tableVm.options || {}, { page: target });
@@ -402,7 +547,6 @@
         await sleep(450);
       }
 
-      // Wait for fetch to finish and verify footer pagination
       const deadline = Date.now() + 6000;
       while (Date.now() < deadline) {
         info = getPaginationInfo(root);
@@ -425,8 +569,9 @@
       setMin(false);
     } finally {
       jumping = false;
+      lastListRenderSig = '';
       updateHeaderJumpButton();
-      if (!getPreviewId()) renderListPanel();
+      if (!getPreviewId()) renderListPanel(true);
     }
   }
 
@@ -442,6 +587,7 @@
     runSeq++;
     lastPreviewId = null;
     lastResult = null;
+    lastListRenderSig = '';
 
     const bk = rootEl?.querySelector('#kn-v2-back');
     if (bk) bk.disabled = true;
@@ -674,12 +820,13 @@
     cameFromList = true;
     const root = D.getVueRoot();
     const info = getPaginationInfo(root);
-    const pageChanged = info.page !== currentListPage;
     currentListPage = info.page;
-    if (info.domPage) captureListPageItems(root, info.startSerial);
+    if (!isTableLoading(info.listVm) && (info.domPage || getVisibleDataRows().length)) {
+      captureListPageItems(root, info.startSerial);
+    }
     highlightLastViewedRow(false);
     updateHeaderJumpButton();
-    if (pageChanged && !minimized) renderListPanel();
+    if (!minimized) renderListPanel(false);
   }
 
   function tick() {
@@ -689,6 +836,7 @@
       if (pid !== lastPreviewId) {
         runSeq++;
         jumpNotice = '';
+        lastListRenderSig = '';
         if (cameFromList) {
           const root = D.getVueRoot();
           saveReturnTarget(currentListPage, root?.$route?.fullPath);
@@ -709,7 +857,8 @@
         runSeq++;
         lastPreviewId = null;
         lastResult = null;
-        renderListPanel();
+        lastListRenderSig = '';
+        renderListPanel(true);
         setMin(true);
         updateHeaderJumpButton();
       }
@@ -741,7 +890,7 @@
     rootEl.querySelector('#kn-v2-jump').onclick = () => jumpToPage(returnPage);
     rootEl.querySelector('#kn-v2-min').onclick = () => {
       setMin(!minimized);
-      if (!minimized && !getPreviewId()) renderListPanel();
+      if (!minimized && !getPreviewId()) renderListPanel(true);
     };
     rootEl.querySelector('#kn-v2-ref').onclick = () => {
       const pid = getPreviewId();
@@ -761,7 +910,7 @@
         renderReadyForPreview(pid);
       } else {
         handleListState();
-        renderListPanel();
+        renderListPanel(true);
         setMin(true);
         updateHeaderJumpButton();
       }
