@@ -12,8 +12,9 @@
   let pollTimer = null;
   let lastPreviewId = null;
   let minimized = false;
-  let running = false;
   let returning = false;
+  let cameFromList = false;
+  let runSeq = 0;
   let lastResult = null;
   let dragState = null;
 
@@ -31,6 +32,7 @@
 #${ROOT_ID} .kn-card{background:#fff;border:1px solid #c9d2dd;border-radius:10px;padding:12px}
 #${ROOT_ID} .kn-back{width:100%;background:#1f7a5c;color:#fff;border:0;border-radius:8px;padding:8px 12px;font-size:15px;font-weight:700;cursor:pointer;margin-bottom:10px;font-family:inherit}
 #${ROOT_ID} .kn-back:hover{background:#165e46}
+#${ROOT_ID} .kn-back:disabled{opacity:.65;cursor:wait}
 #${ROOT_ID} h3{margin:0;font-size:20px;color:#111827}
 #${ROOT_ID} .muted{color:#374151;font-size:14px}
 #${ROOT_ID} .verdict{font-size:18px;font-weight:700;padding:8px 12px;border-radius:8px;margin:10px 0;border:2px solid}
@@ -102,13 +104,13 @@
   function saveListContext() {
     if (returning) return;
     if (!location.pathname.includes('/online-application-family-card/applied')) return;
+    cameFromList = true;
     const root = D.getVueRoot();
     const listVm = findListComponent(root);
     const fullPath = root?.$route?.fullPath || (location.pathname + location.search);
     const page = listVm?.options?.page || 1;
-    const perPage = listVm?.options?.itemsPerPage || 10;
     try {
-      sessionStorage.setItem(LIST_KEY, JSON.stringify({ fullPath, page, perPage, ts: Date.now() }));
+      sessionStorage.setItem(LIST_KEY, JSON.stringify({ fullPath, page, ts: Date.now() }));
     } catch (e) {}
   }
 
@@ -116,36 +118,45 @@
     try { return JSON.parse(sessionStorage.getItem(LIST_KEY) || 'null'); } catch (e) { return null; }
   }
 
-  function clearSavedList() {
-    try { sessionStorage.removeItem(LIST_KEY); } catch (e) {}
-  }
-
   function returnToList() {
     if (returning) return;
     returning = true;
+    runSeq++;
+    lastPreviewId = null;
+    lastResult = null;
+
+    const bk = rootEl?.querySelector('#kn-v2-back');
+    if (bk) bk.disabled = true;
+    setMin(true);
+
     const saved = getSavedList();
     const root = D.getVueRoot();
-    const targetPath = saved?.fullPath || '';
-    const currentPath = root?.$route?.fullPath || (location.pathname + location.search);
+    const fallbackPath = saved?.fullPath || '/online-application-family-card/applied';
 
     const finish = () => {
-      setTimeout(() => { returning = false; }, 1200);
+      setTimeout(() => { returning = false; }, 900);
     };
 
-    if (targetPath && targetPath !== currentPath && root?.$router && typeof root.$router.push === 'function') {
-      Promise.resolve(root.$router.push(targetPath)).catch(() => history.back()).finally(finish);
-      return;
-    }
-    if (window.history.length > 1) {
-      history.back();
+    // Normal back navigation when user came from the list page (no forced table overwrite)
+    if (cameFromList && window.history.length > 1) {
+      if (root?.$router && typeof root.$router.back === 'function') {
+        root.$router.back();
+      } else {
+        history.back();
+      }
       finish();
       return;
     }
-    if (targetPath) {
-      location.href = targetPath;
+
+    // Direct preview URL fallback
+    if (root?.$router && typeof root.$router.replace === 'function') {
+      Promise.resolve(root.$router.replace(fallbackPath)).catch(() => {
+        location.href = fallbackPath;
+      }).finally(finish);
       return;
     }
-    returning = false;
+
+    location.href = fallbackPath;
   }
 
   function getPreviewId() {
@@ -231,8 +242,8 @@
     const body = rootEl.querySelector('#kn-v2-body');
     const xs = res.action_plan || [];
     const saved = getSavedList();
-    const backLbl = saved
-      ? `← তালিকায় ফিরুন (পেজ ${U.toBnDigits(saved.page)})`
+    const backLbl = (saved && saved.page > 1)
+      ? `← তালিকায় ফিরুন (শেষ পেজ: ${U.toBnDigits(saved.page)})`
       : '← তালিকায় ফিরুন';
 
     const listHtml = xs.length
@@ -260,6 +271,7 @@
       ${renderThumbs(res.thumbs)}
     </div>`;
 
+    body.scrollTop = 0;
     body.querySelector('#kn-v2-back').onclick = returnToList;
     const cp = body.querySelector('#kn-v2-copy');
     if (cp) {
@@ -294,20 +306,26 @@
   }
 
   async function runForPreview(id, force = false) {
-    if (running || (!force && id === lastPreviewId && lastResult)) return;
-    running = true;
+    if (!force && id === lastPreviewId && lastResult) return;
+    const seq = ++runSeq;
     lastPreviewId = id;
+    lastResult = null;
     setMin(false);
     const body = rootEl.querySelector('#kn-v2-body');
     body.innerHTML = '<div class="kn-card"><div class="kn-msg">আবেদনের তথ্য যাচাই হচ্ছে…</div></div>';
     try {
       const rec = await D.fetchApplication(id);
+      if (seq !== runSeq || getPreviewId() !== id) return;
       const res = R.runAudit(rec);
       renderResult(res);
     } catch (err) {
-      body.innerHTML = `<div class="kn-card"><div class="kn-err">যাচাই করা যায়নি: ${U.esc(err && err.message ? err.message : err)}</div></div>`;
-    } finally {
-      running = false;
+      if (seq !== runSeq || getPreviewId() !== id) return;
+      body.innerHTML = `<div class="kn-card">
+        <button class="kn-back" id="kn-v2-back">← তালিকায় ফিরুন</button>
+        <div class="kn-err">যাচাই করা যায়নি: ${U.esc(err && err.message ? err.message : err)}</div>
+      </div>`;
+      const bk = body.querySelector('#kn-v2-back');
+      if (bk) bk.onclick = returnToList;
     }
   }
 
@@ -317,13 +335,9 @@
     if (pid) {
       if (pid !== lastPreviewId) runForPreview(pid, false);
     } else {
-      if (location.pathname.includes('/online-application-family-card/applied')) {
-        const saved = getSavedList();
-        const curFull = D.getVueRoot()?.$route?.fullPath || (location.pathname + location.search);
-        if (saved?.fullPath && saved.fullPath === curFull) clearSavedList();
-      }
       saveListContext();
       if (lastPreviewId !== null) {
+        runSeq++;
         lastPreviewId = null;
         lastResult = null;
         setMin(true);
@@ -365,6 +379,7 @@
   };
 
   KN.destroy = () => {
+    runSeq++;
     if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }
     if (KN._cleanupDrag) { KN._cleanupDrag(); KN._cleanupDrag = null; }
     const el = document.getElementById(ROOT_ID);
